@@ -1,0 +1,422 @@
+import { useState } from 'react';
+import {
+  ArrowUpRight,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  PackageOpen,
+  Plus,
+} from 'lucide-react';
+import type { ArtifactItem } from '../types/github';
+import {
+  formatBytes,
+  formatExactDate,
+  formatRelativeTime,
+  getExpiryInfo,
+  getPlatformLabel,
+  isSafeHttpsUrl,
+} from '../lib/formatters';
+import { apiUrl } from '../lib/apiBase';
+
+interface ArtifactTableProps {
+  artifacts: ArtifactItem[];
+  loading: boolean;
+  canDirectDownload: boolean;
+  hasTrackedRepos: boolean;
+  onSelectRepo: (repoFullName: string) => void;
+  onOpenAddModal: () => void;
+  onCopySuccess: (message: string) => void;
+}
+
+export function ArtifactTable({
+  artifacts,
+  loading,
+  canDirectDownload,
+  hasTrackedRepos,
+  onSelectRepo,
+  onOpenAddModal,
+  onCopySuccess,
+}: ArtifactTableProps) {
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+
+  const resolveDownloadHref = (artifact: ArtifactItem): string => {
+    const resolved = apiUrl(artifact.directDownloadPath);
+    if (resolved.startsWith('http://') || resolved.startsWith('https://')) {
+      return resolved;
+    }
+    return resolved;
+  };
+
+  const handleCopyLink = async (artifact: ArtifactItem) => {
+    const downloadHref = resolveDownloadHref(artifact);
+    const link = canDirectDownload
+      ? downloadHref.startsWith('http')
+        ? downloadHref
+        : `${window.location.origin}${downloadHref}`
+      : artifact.githubRunUrl;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedId(artifact.id);
+      onCopySuccess(
+        canDirectDownload
+          ? `Skopiowano bezpośredni link do pobrania: ${artifact.name}`
+          : `Skopiowano link do artefaktu na GitHub: ${artifact.name}`,
+      );
+      window.setTimeout(() => {
+        setCopiedId((current) => (current === artifact.id ? null : current));
+      }, 1800);
+    } catch {
+      onCopySuccess('Nie udało się skopiować linku do schowka.');
+    }
+  };
+
+  if (loading && artifacts.length === 0) {
+    return (
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="divide-y divide-slate-200 dark:divide-slate-800">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="flex h-16 items-center gap-4 px-5">
+              <div className="flex-1 space-y-2">
+                <div className="h-3.5 w-48 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+                <div className="h-2.5 w-64 animate-pulse rounded bg-slate-100 dark:bg-slate-800/70" />
+              </div>
+              <div className="hidden h-3.5 w-20 animate-pulse rounded bg-slate-100 sm:block dark:bg-slate-800/70" />
+              <div className="hidden h-3.5 w-16 animate-pulse rounded bg-slate-100 md:block dark:bg-slate-800/70" />
+              <div className="h-8 w-28 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (artifacts.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white px-6 py-16 text-center dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+          <PackageOpen className="h-5 w-5" />
+        </div>
+        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+          {hasTrackedRepos
+            ? 'Brak artefaktów spełniających wybrane kryteria'
+            : 'Dodaj pierwsze repozytorium GitHub'}
+        </h3>
+        <p className="mt-1.5 max-w-md text-sm text-slate-500 dark:text-slate-400">
+          {hasTrackedRepos
+            ? 'Zmień filtry wyszukiwania albo dodaj kolejne repozytoria budowane przez GitHub Actions.'
+            : 'Wskaż repozytoria swoich aplikacji lub połącz konto GitHub, aby zebrać wszystkie gotowe pliki instalacyjne i paczki buildów w jednym miejscu.'}
+        </p>
+        {!hasTrackedRepos && (
+          <button
+            type="button"
+            onClick={onOpenAddModal}
+            className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-blue-700"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Dodaj aplikację</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      {/* Mobile Touch List (< md) */}
+      <ul className="divide-y divide-slate-200 md:hidden dark:divide-slate-800">
+        {artifacts.map((artifact) => {
+          const expiry = getExpiryInfo(artifact.expiresAt, artifact.expired);
+          const safeRunUrl = isSafeHttpsUrl(artifact.githubRunUrl) ? artifact.githubRunUrl : '#';
+          const shortSha = artifact.headSha ? artifact.headSha.slice(0, 7) : null;
+          const isCopied = copiedId === artifact.id;
+          const downloadHref = resolveDownloadHref(artifact);
+
+          const statusColorClass =
+            expiry.status === 'ready'
+              ? 'text-emerald-700 dark:text-emerald-400'
+              : expiry.status === 'expiring'
+                ? 'text-amber-700 dark:text-amber-400'
+                : 'text-red-700 dark:text-red-400';
+
+          return (
+            <li key={`m-${artifact.repoFullName}-${artifact.id}`} className="p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div
+                    className={`truncate text-sm font-semibold ${
+                      expiry.status === 'expired'
+                        ? 'text-slate-400 line-through dark:text-slate-500'
+                        : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    {artifact.name}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    <button
+                      type="button"
+                      onClick={() => onSelectRepo(artifact.repoFullName)}
+                      className="font-mono font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      {artifact.repoFullName}
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    <span>{getPlatformLabel(artifact.platform)}</span>
+                    {artifact.headBranch && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono">{artifact.headBranch}</span>
+                      </>
+                    )}
+                    {shortSha && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">{shortSha}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <span className="shrink-0 font-mono text-xs font-medium text-slate-700 tabular-nums dark:text-slate-300">
+                  {formatBytes(artifact.sizeInBytes)}
+                </span>
+              </div>
+
+              <div className="mt-2 flex items-center justify-between text-xs">
+                <span className={`font-medium ${statusColorClass}`}>
+                  {expiry.statusLabel} · {expiry.detailLabel}
+                </span>
+                <span className="text-slate-400 tabular-nums dark:text-slate-500">
+                  {formatRelativeTime(artifact.createdAt)}
+                </span>
+              </div>
+
+              <div className="mt-3 flex items-center gap-2">
+                {expiry.status === 'expired' ? (
+                  <span className="flex min-h-[44px] flex-1 items-center justify-center rounded-lg border border-slate-200 text-xs font-medium text-slate-400 dark:border-slate-800 dark:text-slate-500">
+                    Archiwum wygasło
+                  </span>
+                ) : canDirectDownload ? (
+                  <a
+                    href={downloadHref}
+                    download
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3.5 text-xs font-medium whitespace-nowrap text-white active:scale-[0.99] transition-transform hover:bg-blue-700"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Pobierz ZIP</span>
+                  </a>
+                ) : (
+                  <a
+                    href={safeRunUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-slate-900 px-3.5 text-xs font-medium whitespace-nowrap text-white active:scale-[0.99] transition-transform hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    <span>Pobierz na GitHub</span>
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLink(artifact)}
+                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  aria-label="Kopiuj link"
+                >
+                  {isCopied ? (
+                    <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                </button>
+
+                {canDirectDownload && (
+                  <a
+                    href={safeRunUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    aria-label="Otwórz w GitHub Actions"
+                  >
+                    <ArrowUpRight className="h-4 w-4" />
+                  </a>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      {/* Desktop High-Density Table (>= md) */}
+      <div className="hidden overflow-x-auto md:block">
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+              <th className="py-3 pr-4 pl-5 font-medium">Artefakt i źródło</th>
+              <th className="hidden px-4 py-3 font-medium lg:table-cell">Status</th>
+              <th className="px-4 py-3 text-right font-medium">Rozmiar</th>
+              <th className="px-4 py-3 text-right font-medium">Utworzono</th>
+              <th className="py-3 pr-5 pl-4 text-right font-medium">Pobieranie</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200 text-sm dark:divide-slate-800">
+            {artifacts.map((artifact) => {
+              const expiry = getExpiryInfo(artifact.expiresAt, artifact.expired);
+              const safeRunUrl = isSafeHttpsUrl(artifact.githubRunUrl)
+                ? artifact.githubRunUrl
+                : '#';
+              const shortSha = artifact.headSha ? artifact.headSha.slice(0, 7) : null;
+              const isCopied = copiedId === artifact.id;
+              const downloadHref = resolveDownloadHref(artifact);
+
+              const statusColorClass =
+                expiry.status === 'ready'
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : expiry.status === 'expiring'
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-red-700 dark:text-red-400';
+
+              return (
+                <tr
+                  key={`${artifact.repoFullName}-${artifact.id}`}
+                  className="group transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-800/40"
+                >
+                  {/* Artifact Name & Clean Unboxed Metadata */}
+                  <td className="max-w-md py-3.5 pr-4 pl-5 align-middle">
+                    <div className="flex items-baseline gap-2">
+                      <span
+                        className={`truncate font-medium ${
+                          expiry.status === 'expired'
+                            ? 'text-slate-400 line-through dark:text-slate-500'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                        title={artifact.name}
+                      >
+                        {artifact.name}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      <button
+                        type="button"
+                        onClick={() => onSelectRepo(artifact.repoFullName)}
+                        className="font-mono font-medium text-slate-700 transition-colors hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
+                      >
+                        {artifact.repoFullName}
+                      </button>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {getPlatformLabel(artifact.platform)}
+                        {artifact.detectedExtension ? ` (${artifact.detectedExtension})` : ''}
+                      </span>
+                      {artifact.headBranch && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono">{artifact.headBranch}</span>
+                        </>
+                      )}
+                      {shortSha && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">{shortSha}</span>
+                        </>
+                      )}
+                    </div>
+                  </td>
+
+                  {/* Status */}
+                  <td className="hidden px-4 py-3.5 align-middle whitespace-nowrap lg:table-cell">
+                    <div className={`text-xs font-medium ${statusColorClass}`}>
+                      {expiry.statusLabel}
+                    </div>
+                    <div className="mt-0.5 text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                      {expiry.detailLabel}
+                    </div>
+                  </td>
+
+                  {/* Size */}
+                  <td className="px-4 py-3.5 text-right align-middle font-mono text-xs whitespace-nowrap text-slate-700 tabular-nums dark:text-slate-300">
+                    {formatBytes(artifact.sizeInBytes)}
+                  </td>
+
+                  {/* Created At */}
+                  <td
+                    className="px-4 py-3.5 text-right align-middle whitespace-nowrap"
+                    title={formatExactDate(artifact.createdAt)}
+                  >
+                    <div className="text-xs text-slate-700 tabular-nums dark:text-slate-300">
+                      {formatRelativeTime(artifact.createdAt)}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums dark:text-slate-500">
+                      {formatExactDate(artifact.createdAt)}
+                    </div>
+                  </td>
+
+                  {/* Actions */}
+                  <td className="py-3.5 pr-5 pl-4 text-right align-middle whitespace-nowrap">
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyLink(artifact)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                        title="Kopiuj link do pobrania"
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                            <span className="hidden xl:inline">Skopiowano</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span className="hidden xl:inline">Link</span>
+                          </>
+                        )}
+                      </button>
+
+                      {expiry.status === 'expired' ? (
+                        <span className="inline-flex h-8 items-center rounded-lg border border-slate-200 px-3 text-xs text-slate-400 dark:border-slate-800 dark:text-slate-500">
+                          Niedostępny
+                        </span>
+                      ) : canDirectDownload ? (
+                        <>
+                          <a
+                            href={downloadHref}
+                            download
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-blue-700"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Pobierz ZIP</span>
+                          </a>
+                          <a
+                            href={safeRunUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                            title="Otwórz uruchomienie w GitHub Actions"
+                            aria-label="Otwórz w GitHub Actions"
+                          >
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </a>
+                        </>
+                      ) : (
+                        <a
+                          href={safeRunUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                          title="Otwórz stronę artefaktu w GitHub Actions (połącz konto GitHub, aby pobierać ZIP jednym kliknięciem)"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>Pobierz na GitHub</span>
+                        </a>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

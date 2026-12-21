@@ -1,0 +1,6 @@
+{
+  "name": "ArtefaktHub",
+  "description": "Przejrzysty panel zbierający gotowe artefakty i linki do pobrania ze wszystkich aplikacji budowanych w GitHub Actions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

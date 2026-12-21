@@ -1,0 +1,132 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Typ paczki Android APK'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Budowanie Android APK (Capacitor)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Pobierz kod źródłowy
+        uses: actions/checkout@v4
+
+      - name: Skonfiguruj Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Skonfiguruj Java 21 (Wymagane przez Gradle / Capacitor)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Skonfiguruj Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Zainstaluj zależności npm
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Zbuduj aplikację webową (Vite)
+        env:
+          VITE_API_BASE_URL: ${{ vars.APP_BACKEND_URL || 'https://ais-pre-ixl5sl76qhqpmz4ygnkhmb-1028676771154.europe-west2.run.app' }}
+        run: npm run build
+
+      - name: Przygotuj projekt Android (Capacitor)
+        env:
+          CAPACITOR_SERVER_URL: ${{ vars.CAPACITOR_SERVER_URL || '' }}
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Skonfiguruj wersję aplikacji w Gradle
+        run: |
+          BUILD_NUM="${{ github.run_number }}"
+          sed -i "s/versionCode [0-9]\+/versionCode ${BUILD_NUM}/" android/app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"1.0.${BUILD_NUM}\"/" android/app/build.gradle
+
+      - name: Zbuduj Debug APK
+        if: ${{ inputs.build_type != 'release' }}
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Zbuduj podpisany Release APK (opcjonalnie z secrets)
+        if: ${{ inputs.build_type == 'release' || startsWith(github.ref, 'refs/tags/v') }}
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          else
+            echo "Brak ANDROID_KEYSTORE_BASE64 — buduję niepodpisany Release APK (oraz Debug APK do instalacji)."
+            ./gradlew assembleDebug assembleRelease --no-daemon
+          fi
+
+      - name: Przygotuj plik APK do publikacji
+        run: |
+          mkdir -p build-artifacts
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "build-artifacts/ArtefaktHub-android-release-b${{ github.run_number }}.apk"
+          fi
+          if [ -f android/app/build/outputs/apk/debug/app-debug.apk ]; then
+            cp android/app/build/outputs/apk/debug/app-debug.apk "build-artifacts/ArtefaktHub-android-debug-b${{ github.run_number }}.apk"
+          fi
+          ls -lh build-artifacts
+
+      - name: Opublikuj artefakt Android APK w GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArtefaktHub-android-apk-b${{ github.run_number }}
+          path: build-artifacts/*.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Dołącz APK do GitHub Release (dla tagów v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build-artifacts/*.apk
+          generate_release_notes: true
