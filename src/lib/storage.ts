@@ -3,6 +3,25 @@ import type { TrackedRepo } from '../types/github';
 const TRACKED_REPOS_KEY = 'artefakthub_tracked_repos_v1';
 const INITIALIZED_KEY = 'artefakthub_initialized_v1';
 const THEME_KEY = 'artefakthub_theme_v1';
+const AUTO_UNZIP_KEY = 'artefakthub_auto_unzip_v1';
+
+export function loadAutoUnzip(): boolean {
+  try {
+    const stored = window.localStorage.getItem(AUTO_UNZIP_KEY);
+    if (stored === '0' || stored === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveAutoUnzip(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(AUTO_UNZIP_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export const STARTER_REPOS: TrackedRepo[] = [
   {

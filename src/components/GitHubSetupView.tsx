@@ -1,14 +1,33 @@
 import { useState } from 'react';
-import { Check, Copy, ExternalLink, LogOut, Smartphone } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  FolderCheck,
+  FolderOpen,
+  LogOut,
+  Smartphone,
+  Trash2,
+} from 'lucide-react';
 import type { AuthStatusResponse, RateLimitInfo } from '../types/github';
 import { formatExactDate } from '../lib/formatters';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  sanitizeFolderName,
+  supportsDirectoryPicker,
+  type UnzipFolderSettings,
+} from '../lib/folderUnzip';
 import { GitHubConnectButton } from './GitHubConnectButton';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface GitHubSetupViewProps {
   authStatus: AuthStatusResponse | null;
   rateLimit: RateLimitInfo;
+  unzipSettings: UnzipFolderSettings;
+  directoryName: string | null;
+  onUpdateUnzipSettings: (next: UnzipFolderSettings) => void;
+  onPickDirectory: () => Promise<void>;
+  onClearDirectory: () => Promise<void>;
   onConnected: () => void;
   onLogout: () => void;
 }
@@ -16,39 +35,64 @@ interface GitHubSetupViewProps {
 export function GitHubSetupView({
   authStatus,
   rateLimit,
+  unzipSettings,
+  directoryName,
+  onUpdateUnzipSettings,
+  onPickDirectory,
+  onClearDirectory,
   onConnected,
   onLogout,
 }: GitHubSetupViewProps) {
-  const [copiedCallback, setCopiedCallback] = useState(false);
+  const [copiedField, setCopiedField] = useState<'homepage' | 'callback' | null>(null);
   const { isInstalled, isNativeApp } = usePWAInstall();
+
+  const homepageUrl =
+    typeof window !== 'undefined'
+      ? window.location.origin
+      : (authStatus?.callbackUrl || '').replace(/\/auth\/callback\/?$/, '');
 
   const callbackUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/auth/callback`
       : authStatus?.callbackUrl || '';
 
-  const handleCopyCallback = async () => {
+  const handleCopy = async (field: 'homepage' | 'callback', value: string) => {
     try {
-      await navigator.clipboard.writeText(callbackUrl);
-      setCopiedCallback(true);
-      window.setTimeout(() => setCopiedCallback(false), 1800);
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      window.setTimeout(() => {
+        setCopiedField((current) => (current === field ? null : current));
+      }, 1800);
     } catch {
       // Ignore clipboard failures
     }
   };
 
+  const effectiveTargetPreview = isNativeApp
+    ? unzipSettings.flatInFolder || !unzipSettings.subfolderName
+      ? 'Dokumenty/<plik>'
+      : `Dokumenty/${unzipSettings.subfolderName}/<plik>`
+    : directoryName
+      ? unzipSettings.flatInFolder || !unzipSettings.subfolderName
+        ? `${directoryName}/<plik>`
+        : `${directoryName}/${unzipSettings.subfolderName}/<plik>`
+      : 'Pobrane (domyślny folder przeglądarki)';
+
+  const canPickFolder = supportsDirectoryPicker();
+
   return (
     <div className="max-w-3xl space-y-6">
       {/* Connection Status */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
               Połączenie z kontem GitHub
             </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Połączenie konta GitHub odblokowuje bezpośrednie pobieranie paczek ZIP jednym
-              kliknięciem, dostęp do prywatnych repozytoriów oraz limit 5000 zapytań na godzinę.
+            <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
+              Połączenie konta GitHub odblokowuje bezpośrednie pobieranie i rozpakowywanie paczek
+              jednym kliknięciem, dostęp do prywatnych repozytoriów oraz limit 5000 zapytań na
+              godzinę.
             </p>
           </div>
 
@@ -56,7 +100,7 @@ export function GitHubSetupView({
             <button
               type="button"
               onClick={onLogout}
-              className="inline-flex min-h-[40px] sm:min-h-0 sm:h-9 shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:h-9 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span>Rozłącz konto</span>
@@ -69,10 +113,10 @@ export function GitHubSetupView({
           )}
         </div>
 
-        <dl className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 text-sm sm:grid-cols-3 dark:border-slate-800">
+        <dl className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 text-sm sm:grid-cols-3 dark:border-zinc-800/90">
           <div>
-            <dt className="text-xs text-slate-500 dark:text-slate-400">Status sesji</dt>
-            <dd className="mt-1 font-medium text-slate-900 dark:text-slate-100">
+            <dt className="text-xs text-slate-500 dark:text-zinc-400">Status sesji</dt>
+            <dd className="mt-1 font-medium text-slate-900 dark:text-zinc-100">
               {authStatus?.connected
                 ? `Połączono (${authStatus.user?.login ? `@${authStatus.user.login}` : 'OAuth'})`
                 : authStatus?.serverTokenConfigured
@@ -81,7 +125,7 @@ export function GitHubSetupView({
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500 dark:text-slate-400">Bezpośrednie pobieranie ZIP</dt>
+            <dt className="text-xs text-slate-500 dark:text-zinc-400">Pobieranie i rozpakowanie</dt>
             <dd
               className={`mt-1 font-medium ${
                 authStatus?.canDirectDownload
@@ -93,13 +137,13 @@ export function GitHubSetupView({
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500 dark:text-slate-400">Limit GitHub API</dt>
-            <dd className="mt-1 font-mono text-sm font-medium text-slate-900 tabular-nums dark:text-slate-100">
+            <dt className="text-xs text-slate-500 dark:text-zinc-400">Limit GitHub API</dt>
+            <dd className="mt-1 font-mono text-sm font-medium text-slate-900 tabular-nums dark:text-zinc-100">
               {rateLimit.remaining !== null && rateLimit.limit !== null
                 ? `${rateLimit.remaining} / ${rateLimit.limit}`
                 : '—'}
               {rateLimit.resetAt && (
-                <span className="mt-0.5 block font-sans text-xs font-normal text-slate-500 dark:text-slate-400">
+                <span className="mt-0.5 block font-sans text-xs font-normal text-slate-500 dark:text-zinc-400">
                   Reset: {formatExactDate(rateLimit.resetAt)}
                 </span>
               )}
@@ -108,14 +152,168 @@ export function GitHubSetupView({
         </dl>
       </section>
 
-      {/* Mobile PWA & Android APK Pipeline */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+      {/* Unzip & Target Folder (QuickShare) */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+              Rozpakowywanie (Unzip) i folder docelowy / QuickShare
+            </h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
+              Rozpakuj pobrane artefakty (np. <code className="font-mono">.apk</code>,{' '}
+              <code className="font-mono">.exe</code>, <code className="font-mono">.dmg</code>) od
+              razu bez archiwum ZIP i zapisuj je w wybranym folderze obserwowanym przez QuickShare.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={unzipSettings.autoUnzip}
+            onClick={() =>
+              onUpdateUnzipSettings({
+                ...unzipSettings,
+                autoUnzip: !unzipSettings.autoUnzip,
+              })
+            }
+            className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors sm:min-h-0 sm:h-9 ${
+              unzipSettings.autoUnzip
+                ? 'border-blue-600/40 bg-blue-600/10 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300'
+                : 'border-slate-200 bg-white text-slate-600 dark:border-zinc-800 dark:bg-black dark:text-zinc-300'
+            }`}
+          >
+            <span
+              className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
+                unzipSettings.autoUnzip ? 'bg-blue-600' : 'bg-slate-300 dark:bg-zinc-700'
+              }`}
+            >
+              <span
+                className={`h-3 w-3 rounded-full bg-white transition-transform ${
+                  unzipSettings.autoUnzip ? 'translate-x-3' : 'translate-x-0'
+                }`}
+              />
+            </span>
+            <span>Auto-unzip: {unzipSettings.autoUnzip ? 'Włączone' : 'Wyłączone'}</span>
+          </button>
+        </div>
+
+        <div className="mt-5 space-y-4 border-t border-slate-200 pt-5 dark:border-zinc-800/90">
+          {/* Selected local folder (File System Access API) */}
+          {!isNativeApp && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 dark:border-zinc-800 dark:bg-black">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-900 dark:text-zinc-100">
+                  {directoryName ? (
+                    <FolderCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <FolderOpen className="h-4 w-4 shrink-0 text-slate-400 dark:text-zinc-500" />
+                  )}
+                  <span>
+                    {directoryName
+                      ? `Wybrany folder lokalny: ${directoryName}`
+                      : 'Brak przypiętego folderu lokalnego (zapis do Pobrane)'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
+                  {canPickFolder
+                    ? 'Wskaż np. folder QuickShare — aplikacja zapisze rozpakowane pliki bezpośrednio w nim.'
+                    : 'Bezpośredni zapis do folderu działa w Chrome/Edge (otwartym w osobnej karcie) oraz w aplikacji Android APK.'}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {directoryName && (
+                  <button
+                    type="button"
+                    onClick={() => void onClearDirectory()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-red-900/60 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                    title="Usuń przypięty folder"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Resetuj</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void onPickDirectory()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-slate-800 dark:bg-zinc-100 dark:text-black dark:hover:bg-white"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>{directoryName ? 'Zmień folder' : 'Wybierz folder'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Subfolder & Flat mode setting */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="unzip-subfolder-input"
+                className="block text-xs font-medium text-slate-700 dark:text-zinc-300"
+              >
+                Domyślny podfolder rozpakowywania
+              </label>
+              <input
+                id="unzip-subfolder-input"
+                type="text"
+                disabled={unzipSettings.flatInFolder}
+                value={unzipSettings.subfolderName}
+                onChange={(e) =>
+                  onUpdateUnzipSettings({
+                    ...unzipSettings,
+                    subfolderName: sanitizeFolderName(e.target.value),
+                  })
+                }
+                placeholder="ArtefaktHub"
+                className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:opacity-50 dark:border-zinc-800 dark:bg-black dark:text-zinc-100 dark:placeholder:text-zinc-600"
+              />
+              <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+                Używany wewnątrz wybranego folderu lokalnego oraz w Android APK (
+                <code className="font-mono">Dokumenty/</code>).
+              </p>
+            </div>
+
+            <div className="flex flex-col justify-between">
+              <div>
+                <span className="block text-xs font-medium text-slate-700 dark:text-zinc-300">
+                  Struktura zapisu (QuickShare)
+                </span>
+                <label className="mt-2 flex cursor-pointer items-center gap-2.5 text-xs text-slate-700 dark:text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={unzipSettings.flatInFolder}
+                    onChange={(e) =>
+                      onUpdateUnzipSettings({
+                        ...unzipSettings,
+                        flatInFolder: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 dark:border-zinc-700 dark:bg-black"
+                  />
+                  <span>Zapisuj płasko bez podfolderu (od razu widoczne w QuickShare)</span>
+                </label>
+              </div>
+
+              <div className="mt-2 text-xs text-slate-500 dark:text-zinc-400">
+                Docelowa ścieżka:{' '}
+                <code className="font-mono text-slate-800 dark:text-zinc-200">
+                  {effectiveTargetPreview}
+                </code>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Mobile PWA & Android APK Pipeline */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
               Wersja mobilna (PWA) i Android APK
             </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
               ArtefaktHub działa jako instalowalna aplikacja PWA oraz posiada skonfigurowany
               projekt Capacitor i workflow GitHub Actions automatycznie budujący plik Android APK.
             </p>
@@ -138,66 +336,75 @@ export function GitHubSetupView({
           </div>
         </div>
 
-        <dl className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 text-sm sm:grid-cols-2 dark:border-slate-800">
+        <dl className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 text-sm sm:grid-cols-2 dark:border-zinc-800/90">
           <div>
-            <dt className="text-xs text-slate-500 dark:text-slate-400">Workflow GitHub Actions</dt>
-            <dd className="mt-1 font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
+            <dt className="text-xs text-slate-500 dark:text-zinc-400">Workflow GitHub Actions</dt>
+            <dd className="mt-1 font-mono text-xs font-medium text-slate-900 dark:text-zinc-100">
               .github/workflows/build-android-apk.yml
             </dd>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
               Uruchamia się przy każdym pushu do <code className="font-mono">main</code>, tagu{' '}
               <code className="font-mono">v*</code> lub ręcznie w zakładce Actions.
             </p>
           </div>
           <div>
-            <dt className="text-xs text-slate-500 dark:text-slate-400">Gotowy artefakt Android</dt>
-            <dd className="mt-1 font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
+            <dt className="text-xs text-slate-500 dark:text-zinc-400">Gotowy artefakt Android</dt>
+            <dd className="mt-1 font-mono text-xs font-medium text-slate-900 dark:text-zinc-100">
               ArtefaktHub-android-apk-b&lt;nr&gt;
             </dd>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
               ID pakietu: <code className="font-mono">app.artefakthub.android</code>. Po wypchnięciu
               repo na GitHub możesz dodać je tutaj i pobierać kolejne APK bezpośrednio z panelu.
             </p>
           </div>
         </dl>
 
-        <div className="mt-4 border-t border-slate-200 pt-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+        <div className="mt-4 border-t border-slate-200 pt-4 text-xs text-slate-500 dark:border-zinc-800/90 dark:text-zinc-400">
           <p>
-            Opcjonalne sekrety w repozytorium GitHub do podpisywania paczki Release APK:{' '}
-            <code className="font-mono text-slate-700 dark:text-slate-300">
+            Każda kolejna kompilacja używa stałego klucza podpisu (
+            <code className="font-mono text-slate-700 dark:text-zinc-300">
+              .github/signing/debug.keystore
+            </code>{' '}
+            lub Twoich sekretów{' '}
+            <code className="font-mono text-slate-700 dark:text-zinc-300">
               ANDROID_KEYSTORE_BASE64
             </code>
             ,{' '}
-            <code className="font-mono text-slate-700 dark:text-slate-300">
+            <code className="font-mono text-slate-700 dark:text-zinc-300">
               ANDROID_KEYSTORE_PASSWORD
             </code>
             ,{' '}
-            <code className="font-mono text-slate-700 dark:text-slate-300">ANDROID_KEY_ALIAS</code>,{' '}
-            <code className="font-mono text-slate-700 dark:text-slate-300">
+            <code className="font-mono text-slate-700 dark:text-zinc-300">ANDROID_KEY_ALIAS</code>,{' '}
+            <code className="font-mono text-slate-700 dark:text-zinc-300">
               ANDROID_KEY_PASSWORD
             </code>
-            . Bez nich pipeline automatycznie buduje gotowy do instalacji Debug APK.
+            ) oraz rosnącego <code className="font-mono">versionCode</code> — dzięki temu nowe
+            wersje APK instalują się jako aktualizacja bez odinstalowywania aplikacji.
           </p>
         </div>
       </section>
 
       {/* OAuth Setup Guide */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
+        <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
           Konfiguracja GitHub OAuth App
         </h2>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+        <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
           Aby włączyć logowanie GitHub OAuth w tej aplikacji, utwórz OAuth App w ustawieniach
-          GitHub i dodaj klucze w panelu <span className="font-medium text-slate-700 dark:text-slate-200">Settings &gt; Secrets</span>.
+          GitHub i dodaj klucze w panelu{' '}
+          <span className="font-medium text-slate-700 dark:text-zinc-200">Settings &gt; Secrets</span>{' '}
+          w AI Studio (klucze są bezpiecznie przechowywane wyłącznie po stronie serwera).
         </p>
 
-        <ol className="mt-5 space-y-4 text-sm text-slate-700 dark:text-slate-300">
+        <ol className="mt-5 space-y-4 text-sm text-slate-700 dark:text-zinc-300">
           <li className="flex gap-3">
-            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums">01.</span>
+            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
+              01.
+            </span>
             <div className="space-y-1">
               <p>
                 Otwórz panel deweloperski GitHub i wybierz{' '}
-                <strong className="font-medium text-slate-900 dark:text-slate-100">
+                <strong className="font-medium text-slate-900 dark:text-zinc-100">
                   New OAuth App
                 </strong>
                 .
@@ -215,55 +422,97 @@ export function GitHubSetupView({
           </li>
 
           <li className="flex gap-3">
-            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums">02.</span>
-            <div className="min-w-0 flex-1 space-y-2">
+            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
+              02.
+            </span>
+            <div className="min-w-0 flex-1 space-y-3">
               <p>
-                Jako{' '}
-                <strong className="font-medium text-slate-900 dark:text-slate-100">
-                  Authorization callback URL
-                </strong>{' '}
-                wklej dokładny adres tej aplikacji:
+                Wypełnij pola adresów w formularzu GitHub OAuth App (dla bieżącego środowiska Dev /
+                podglądu lub po publikacji dla adresu Shared):
               </p>
-              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950">
-                <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-800 dark:text-slate-200">
-                  {callbackUrl}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyCallback()}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  {copiedCallback ? (
-                    <>
-                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                      <span>Skopiowano</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3 w-3" />
-                      <span>Kopiuj</span>
-                    </>
-                  )}
-                </button>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                  Homepage URL
+                </div>
+                <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-zinc-800 dark:bg-black">
+                  <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-800 dark:text-zinc-200">
+                    {homepageUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy('homepage', homepageUrl)}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                  >
+                    {copiedField === 'homepage' ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        <span>Skopiowano</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        <span>Kopiuj</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                  Authorization callback URL
+                </div>
+                <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-zinc-800 dark:bg-black">
+                  <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-800 dark:text-zinc-200">
+                    {callbackUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy('callback', callbackUrl)}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                  >
+                    {copiedField === 'callback' ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        <span>Skopiowano</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        <span>Kopiuj</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                Wskazówka: GitHub OAuth App pozwala na jeden adres callback na aplikację. Do testów
+                w podglądzie (Dev) podaj powyższy adres Homepage URL oraz ten sam adres z końcówką{' '}
+                <code className="font-mono">/auth/callback</code>, a po opublikowaniu aplikacji
+                zaktualizuj oba pola do adresu wersji Shared.
+              </p>
             </div>
           </li>
 
           <li className="flex gap-3">
-            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums">03.</span>
+            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
+              03.
+            </span>
             <div className="space-y-1.5">
               <p>
-                Dodaj zmienne środowiskowe w{' '}
-                <strong className="font-medium text-slate-900 dark:text-slate-100">
+                Dodaj zmienne środowiskowe w AI Studio w{' '}
+                <strong className="font-medium text-slate-900 dark:text-zinc-100">
                   Settings &gt; Secrets
                 </strong>
                 :
               </p>
-              <div className="space-y-1 font-mono text-xs text-slate-600 dark:text-slate-400">
+              <div className="space-y-1 font-mono text-xs text-slate-600 dark:text-zinc-400">
                 <div>GITHUB_CLIENT_ID — Client ID z GitHub OAuth App</div>
                 <div>GITHUB_CLIENT_SECRET — Client Secret z GitHub OAuth App</div>
               </div>
-              <p className="pt-1 text-xs text-slate-500 dark:text-slate-400">
+              <p className="pt-1 text-xs text-slate-500 dark:text-zinc-400">
                 Alternatywnie możesz ustawić serwerowy token <code className="font-mono">GITHUB_TOKEN</code>{' '}
                 w Secrets, aby automatycznie włączyć bezpośrednie pobieranie artefaktów.
               </p>

@@ -19,8 +19,8 @@ export default defineConfig(() => {
           short_name: 'ArtefaktHub',
           description:
             'Przejrzysty panel zbierający gotowe artefakty i linki do pobrania z GitHub Actions.',
-          theme_color: '#0f172a',
-          background_color: '#f8fafc',
+          theme_color: '#000000',
+          background_color: '#000000',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',

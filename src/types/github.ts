@@ -86,3 +86,21 @@ export interface TrackedRepo {
   addedAt: string;
   pinned?: boolean;
 }
+
+export interface ArtifactZipEntry {
+  path: string;
+  fileName: string;
+  uncompressedSize: number;
+  compressedSize: number;
+  isInstaller: boolean;
+}
+
+export interface ArtifactContentsResponse {
+  artifactId: number;
+  repoFullName: string;
+  zipFilename: string;
+  totalFiles: number;
+  truncated: boolean;
+  autoPickFile: string | null;
+  entries: ArtifactZipEntry[];
+}

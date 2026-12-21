@@ -14,11 +14,12 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: 'Typ paczki Android APK'
+        description: 'Typ paczki Android APK (auto = Release jeśli ustawiono secrets, inaczej stały Debug)'
         required: true
-        default: 'debug'
+        default: 'auto'
         type: choice
         options:
+          - auto
           - debug
           - release
 
@@ -32,21 +33,30 @@ jobs:
 
     steps:
       - name: Pobierz kod źródłowy
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Skonfiguruj Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 
       - name: Skonfiguruj Java 21 (Wymagane przez Gradle / Capacitor)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Skonfiguruj Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Skonfiguruj i zaakceptuj licencje Android SDK
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          else
+            echo "Ostrzeżenie: nie znaleziono sdkmanager w $SDKMANAGER — Gradle pobierze komponenty SDK automatycznie."
+          fi
 
       - name: Zainstaluj zależności npm
         run: |
@@ -70,54 +80,64 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Skonfiguruj wersję aplikacji w Gradle
+      - name: Skonfiguruj wersję aplikacji (aktualizacja bez odinstalowywania)
         run: |
-          BUILD_NUM="${{ github.run_number }}"
-          sed -i "s/versionCode [0-9]\+/versionCode ${BUILD_NUM}/" android/app/build.gradle
-          sed -i "s/versionName \"[^\"]*\"/versionName \"1.0.${BUILD_NUM}\"/" android/app/build.gradle
+          BUILD_NUM=$((100 + ${{ github.run_number }}))
+          sed -i -E "s/versionCode[[:space:]]+[0-9]+/versionCode ${BUILD_NUM}/" android/app/build.gradle
+          sed -i -E "s/versionName[[:space:]]+\"[^\"]*\"/versionName \"1.0.${BUILD_NUM}\"/" android/app/build.gradle
+          grep -E "applicationId|versionCode|versionName" android/app/build.gradle
 
-      - name: Zbuduj Debug APK
-        if: ${{ inputs.build_type != 'release' }}
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-
-      - name: Zbuduj podpisany Release APK (opcjonalnie z secrets)
-        if: ${{ inputs.build_type == 'release' || startsWith(github.ref, 'refs/tags/v') }}
+      - name: Zbuduj podpisany APK ze stałym kluczem podpisu
         working-directory: android
         env:
+          BUILD_TYPE_INPUT: ${{ inputs.build_type || 'auto' }}
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          if [ -n "$KEYSTORE_BASE64" ]; then
+
+          # Jeśli skonfigurowano własny keystore (ANDROID_KEYSTORE_BASE64) i nie wymuszono debug,
+          # budujemy podpisany Release APK ze stałym kluczem przy KAŻDYM uruchomieniu.
+          if [ "$BUILD_TYPE_INPUT" != "debug" ] && [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Używam stałego klucza Release z GitHub Secrets (ANDROID_KEYSTORE_BASE64)."
             echo "$KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
+            trap 'rm -f app/release-keystore.jks' EXIT
             ./gradlew assembleRelease --no-daemon \
               -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
           else
-            echo "Brak ANDROID_KEYSTORE_BASE64 — buduję niepodpisany Release APK (oraz Debug APK do instalacji)."
-            ./gradlew assembleDebug assembleRelease --no-daemon
+            # Stały klucz Debug w repozytorium (.github/signing/debug.keystore) zapewnia identyczny
+            # podpis na każdym buildzie — Android pozwala zaktualizować aplikację bez jej usuwania.
+            echo "Używam stałego klucza podpisu .github/signing/debug.keystore (aktualizacja in-place bez usuwania)."
+            mkdir -p "$HOME/.android"
+            cp ../.github/signing/debug.keystore "$HOME/.android/debug.keystore"
+            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
+            ANDROID_USER_HOME="$HOME/.android" ./gradlew assembleDebug --no-daemon
           fi
 
-      - name: Przygotuj plik APK do publikacji
+      - name: Przygotuj i zweryfikuj podpis pliku APK
         run: |
           mkdir -p build-artifacts
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
             cp android/app/build/outputs/apk/release/app-release.apk "build-artifacts/ArtefaktHub-android-release-b${{ github.run_number }}.apk"
-          fi
-          if [ -f android/app/build/outputs/apk/debug/app-debug.apk ]; then
+          elif [ -f android/app/build/outputs/apk/debug/app-debug.apk ]; then
             cp android/app/build/outputs/apk/debug/app-debug.apk "build-artifacts/ArtefaktHub-android-debug-b${{ github.run_number }}.apk"
+          else
+            echo "Błąd: nie znaleziono wygenerowanego pliku APK." >&2
+            exit 1
           fi
           ls -lh build-artifacts
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs build-artifacts/*.apk
+          fi
 
       - name: Opublikuj artefakt Android APK w GitHub Actions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ArtefaktHub-android-apk-b${{ github.run_number }}
           path: build-artifacts/*.apk
@@ -126,7 +146,12 @@ jobs:
 
       - name: Dołącz APK do GitHub Release (dla tagów v*)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: build-artifacts/*.apk
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build-artifacts/*.apk --clobber
+          else
+            gh release create "$TAG" build-artifacts/*.apk --title "$TAG" --generate-notes
+          fi

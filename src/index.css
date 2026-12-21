@@ -10,6 +10,13 @@
 @layer base {
   html {
     font-family: var(--font-sans);
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+    background-color: #000000;
+    letter-spacing: 0.006em;
   }
 
   h1, h2, h3, h4 {

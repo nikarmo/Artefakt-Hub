@@ -28,7 +28,17 @@ import {
   isValidGitHubSegment,
   resolveArtifactDownload,
 } from './server/githubService.ts';
+import {
+  buildZipCacheKey,
+  getCachedZip,
+  inspectZipBuffer,
+  pickAutoUnzipEntry,
+  putCachedZip,
+  readResponseToBoundedBuffer,
+  streamZipEntryToResponse,
+} from './server/zipService.ts';
 import type {
+  ArtifactContentsResponse,
   AuthStatusResponse,
   BatchArtifactsResponse,
   RateLimitInfo,
@@ -374,8 +384,8 @@ app.get('/api/github/artifacts', async (req, res) => {
   res.json(response);
 });
 
-// 9. Direct proxied ZIP artifact download (requires GitHub OAuth session or server GITHUB_TOKEN)
-app.get('/api/github/repos/:owner/:repo/artifacts/:artifactId/download', async (req, res) => {
+// 9. Inspect files inside a GitHub Actions artifact ZIP (requires GitHub OAuth or server token)
+app.get('/api/github/repos/:owner/:repo/artifacts/:artifactId/contents', async (req, res) => {
   const owner = req.params['owner']?.trim() || '';
   const repo = req.params['repo']?.trim() || '';
   const artifactId = req.params['artifactId']?.trim() || '';
@@ -388,12 +398,162 @@ app.get('/api/github/repos/:owner/:repo/artifacts/:artifactId/download', async (
   const { token } = resolveEffectiveToken(req);
   if (!token) {
     res.status(401).json({
-      error: 'Bezpośrednie pobieranie paczek ZIP wymaga połączenia z kontem GitHub.',
+      error: 'Podgląd i rozpakowywanie plików wewnątrz artefaktu wymaga połączenia z kontem GitHub.',
     });
     return;
   }
 
   try {
+    const cacheKey = buildZipCacheKey(token, owner, repo, artifactId);
+    let cached = getCachedZip(cacheKey);
+
+    if (!cached) {
+      const download = await resolveArtifactDownload(owner, repo, artifactId, token);
+      if (!download.ok) {
+        res.status(download.status).json({ error: download.error });
+        return;
+      }
+
+      const buffered = await readResponseToBoundedBuffer(download.response);
+      if (!buffered.ok) {
+        res.status(buffered.tooLarge ? 413 : 500).json({ error: buffered.error });
+        return;
+      }
+
+      putCachedZip(cacheKey, buffered.buffer, download.filename);
+      cached = {
+        buffer: buffered.buffer,
+        zipFilename: download.filename,
+        expiresAt: Date.now() + 60_000,
+      };
+    }
+
+    const { entries, truncated } = await inspectZipBuffer(cached.buffer);
+    const autoPick = pickAutoUnzipEntry(entries);
+
+    const payload: ArtifactContentsResponse = {
+      artifactId: Number.parseInt(artifactId, 10),
+      repoFullName: `${owner}/${repo}`,
+      zipFilename: cached.zipFilename,
+      totalFiles: entries.length,
+      truncated,
+      autoPickFile: autoPick?.path ?? null,
+      entries,
+    };
+    res.json(payload);
+  } catch (err) {
+    console.error('Artifact contents inspection error:', err);
+    res.status(500).json({ error: 'Nie udało się odczytać zawartości archiwum ZIP.' });
+  }
+});
+
+// 10. Direct proxied artifact download with optional automatic unzip (?unzip=1) or single-file extraction (?file=...)
+app.get('/api/github/repos/:owner/:repo/artifacts/:artifactId/download', async (req, res) => {
+  const owner = req.params['owner']?.trim() || '';
+  const repo = req.params['repo']?.trim() || '';
+  const artifactId = req.params['artifactId']?.trim() || '';
+  const wantAutoUnzip = req.query['unzip'] === '1' || req.query['unzip'] === 'true';
+  const requestedFile =
+    typeof req.query['file'] === 'string' && req.query['file'].trim().length > 0
+      ? req.query['file'].trim()
+      : null;
+
+  if (!isValidGitHubSegment(owner) || !isValidGitHubSegment(repo) || !isValidArtifactId(artifactId)) {
+    res.status(400).json({ error: 'Nieprawidłowe parametry artefaktu.' });
+    return;
+  }
+
+  const { token } = resolveEffectiveToken(req);
+  if (!token) {
+    res.status(401).json({
+      error: 'Bezpośrednie pobieranie artefaktów wymaga połączenia z kontem GitHub.',
+    });
+    return;
+  }
+
+  try {
+    const cacheKey = buildZipCacheKey(token, owner, repo, artifactId);
+    const cached = getCachedZip(cacheKey);
+
+    // Extraction mode (?unzip=1 or ?file=...)
+    if (wantAutoUnzip || requestedFile) {
+      let zipBuffer: Buffer;
+      let zipFilename: string;
+
+      if (cached) {
+        zipBuffer = cached.buffer;
+        zipFilename = cached.zipFilename;
+      } else {
+        const download = await resolveArtifactDownload(owner, repo, artifactId, token);
+        if (!download.ok) {
+          res.status(download.status).json({ error: download.error });
+          return;
+        }
+
+        // If archive exceeds in-memory unzip cap on auto-unzip, gracefully fall back to streaming the raw ZIP
+        const declaredLength = Number.parseInt(
+          download.response.headers.get('content-length') || '',
+          10,
+        );
+        if (
+          !requestedFile &&
+          Number.isFinite(declaredLength) &&
+          declaredLength > 150 * 1024 * 1024
+        ) {
+          res.setHeader('Content-Type', 'application/zip');
+          res.setHeader('Content-Disposition', `attachment; filename="${download.filename}"`);
+          res.setHeader('Content-Length', String(declaredLength));
+          const bodyStream = download.response.body as unknown as WebReadableStream;
+          Readable.fromWeb(bodyStream).pipe(res);
+          return;
+        }
+
+        const buffered = await readResponseToBoundedBuffer(download.response);
+        if (!buffered.ok) {
+          res.status(buffered.tooLarge ? 413 : 500).json({ error: buffered.error });
+          return;
+        }
+        putCachedZip(cacheKey, buffered.buffer, download.filename);
+        zipBuffer = buffered.buffer;
+        zipFilename = download.filename;
+      }
+
+      if (requestedFile) {
+        const extracted = await streamZipEntryToResponse(zipBuffer, requestedFile, res);
+        if (!extracted.ok && !res.headersSent) {
+          res.status(extracted.status).json({ error: extracted.error });
+        }
+        return;
+      }
+
+      // Auto-unzip: extract if 1 file or 1 clear installer binary (.apk, .exe, .dmg, etc.), else return original ZIP
+      const { entries } = await inspectZipBuffer(zipBuffer);
+      const autoPick = pickAutoUnzipEntry(entries);
+      if (autoPick) {
+        const extracted = await streamZipEntryToResponse(zipBuffer, autoPick.path, res);
+        if (!extracted.ok && !res.headersSent) {
+          res.status(extracted.status).json({ error: extracted.error });
+        }
+        return;
+      }
+
+      // Multiple non-installer files: fall back cleanly to the ZIP archive
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${zipFilename}"`);
+      res.setHeader('Content-Length', String(zipBuffer.length));
+      res.send(zipBuffer);
+      return;
+    }
+
+    // Raw ZIP download mode (serve from cache if warm, else stream directly from GitHub)
+    if (cached) {
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${cached.zipFilename}"`);
+      res.setHeader('Content-Length', String(cached.buffer.length));
+      res.send(cached.buffer);
+      return;
+    }
+
     const download = await resolveArtifactDownload(owner, repo, artifactId, token);
     if (!download.ok) {
       res.status(download.status).json({ error: download.error });

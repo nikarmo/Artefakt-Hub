@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   FolderGit2,
+  FolderOpen,
   Layers,
   LogOut,
   Menu,
@@ -34,9 +35,20 @@ import {
   saveTheme,
   saveTrackedRepos,
 } from './lib/storage';
+import {
+  clearDirectoryHandle,
+  downloadAndSaveToConfiguredTarget,
+  loadDirectoryHandle,
+  loadUnzipSettings,
+  pickLocalUnzipDirectory,
+  saveUnzipSettings,
+  shareExtractedArtifactFile,
+  type UnzipFolderSettings,
+} from './lib/folderUnzip';
 import { AddRepoModal } from './components/AddRepoModal';
 import { ArtifactTable } from './components/ArtifactTable';
 import { AppsGroupedView } from './components/AppsGroupedView';
+import { ArtifactContentsModal } from './components/ArtifactContentsModal';
 import { GitHubConnectButton } from './components/GitHubConnectButton';
 import { GitHubSetupView } from './components/GitHubSetupView';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -53,6 +65,12 @@ export default function App() {
   const [selectedRepoFilter, setSelectedRepoFilter] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [inspectingArtifact, setInspectingArtifact] = useState<ArtifactItem | null>(null);
+
+  const [unzipSettings, setUnzipSettings] = useState<UnzipFolderSettings>(() =>
+    loadUnzipSettings(),
+  );
+  const [directoryHandle, setDirectoryHandle] = useState<FileSystemDirectoryHandle | null>(null);
 
   const [trackedRepos, setTrackedRepos] = useState<TrackedRepo[]>(() => loadTrackedRepos());
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -72,13 +90,17 @@ export default function App() {
   const [platformFilter, setPlatformFilter] = useState<'all' | ArtifactPlatform>('all');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
 
-  // Sync dark mode class on <html>
+  // Sync OLED dark mode class on <html> and <meta name="theme-color">
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#000000' : '#ffffff');
     }
     saveTheme(theme);
   }, [theme]);
@@ -88,13 +110,31 @@ export default function App() {
     saveTrackedRepos(trackedRepos);
   }, [trackedRepos]);
 
+  // Persist unzip folder settings
+  useEffect(() => {
+    saveUnzipSettings(unzipSettings);
+  }, [unzipSettings]);
+
+  // Restore saved FileSystemDirectoryHandle from IndexedDB
+  useEffect(() => {
+    let mounted = true;
+    void loadDirectoryHandle().then((handle) => {
+      if (mounted && handle) {
+        setDirectoryHandle(handle);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
   }, []);
 
   useEffect(() => {
     if (!toastMessage) return;
-    const timer = window.setTimeout(() => setToastMessage(null), 3000);
+    const timer = window.setTimeout(() => setToastMessage(null), 3200);
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
 
@@ -149,7 +189,7 @@ export default function App() {
 
   const handleOAuthConnected = useCallback(async () => {
     await fetchAuthStatus();
-    showToast('Połączono z GitHub. Bezpośrednie pobieranie ZIP jest aktywne.');
+    showToast('Połączono z GitHub. Pobieranie i auto-unzip są aktywne.');
     void fetchAllArtifacts(trackedRepos);
   }, [fetchAuthStatus, fetchAllArtifacts, trackedRepos, showToast]);
 
@@ -165,6 +205,76 @@ export default function App() {
       showToast('Nie udało się wylogować.');
     }
   };
+
+  const handlePickDirectory = async () => {
+    const result = await pickLocalUnzipDirectory();
+    if (!result.ok) {
+      showToast(result.error);
+      return;
+    }
+    setDirectoryHandle(result.handle);
+    showToast(`Ustawiono folder docelowy: ${result.handle.name}`);
+  };
+
+  const handleClearDirectory = async () => {
+    await clearDirectoryHandle();
+    setDirectoryHandle(null);
+    showToast('Przywrócono domyślny folder Pobrane przeglądarki.');
+  };
+
+  const handleDownloadUrl = useCallback(
+    async (downloadUrl: string, fallbackFilename: string) => {
+      const result = await downloadAndSaveToConfiguredTarget({
+        downloadUrl,
+        fallbackFilename,
+        settings: unzipSettings,
+        directoryHandle,
+      });
+      if (!result.ok) {
+        showToast(result.error);
+        return;
+      }
+      if (directoryHandle || result.savedLocation.startsWith('Dokumenty/')) {
+        showToast(`Zapisano: ${result.savedLocation}`);
+      } else {
+        showToast(`Rozpoczęto pobieranie: ${result.filename}`);
+      }
+    },
+    [unzipSettings, directoryHandle, showToast],
+  );
+
+  const handleDownloadArtifact = useCallback(
+    async (artifact: ArtifactItem) => {
+      const base = apiUrl(artifact.directDownloadPath);
+      const url = unzipSettings.autoUnzip ? `${base}?unzip=1` : base;
+      await handleDownloadUrl(url, `${artifact.name}.zip`);
+    },
+    [unzipSettings.autoUnzip, handleDownloadUrl],
+  );
+
+  const handleShareUrl = useCallback(
+    async (downloadUrl: string, fallbackFilename: string) => {
+      const result = await shareExtractedArtifactFile({
+        downloadUrl,
+        fallbackFilename,
+      });
+      if (!result.ok) {
+        showToast(result.error);
+        return;
+      }
+      showToast(`Udostępniono: ${result.filename}`);
+    },
+    [showToast],
+  );
+
+  const handleShareArtifact = useCallback(
+    async (artifact: ArtifactItem) => {
+      const base = apiUrl(artifact.directDownloadPath);
+      const url = unzipSettings.autoUnzip ? `${base}?unzip=1` : base;
+      await handleShareUrl(url, `${artifact.name}.zip`);
+    },
+    [unzipSettings.autoUnzip, handleShareUrl],
+  );
 
   const handleAddRepos = (newRepos: TrackedRepo[]) => {
     setTrackedRepos((prev) => {
@@ -209,10 +319,7 @@ export default function App() {
     return combined;
   }, [results]);
 
-  const repoErrors = useMemo(
-    () => results.filter((r) => Boolean(r.error)),
-    [results],
-  );
+  const repoErrors = useMemo(() => results.filter((r) => Boolean(r.error)), [results]);
 
   // Summary metrics
   const summaryStats = useMemo(() => {
@@ -272,7 +379,6 @@ export default function App() {
       );
     }
 
-    // Sort first so "latest per app/name" keeps the newest build
     list.sort((a, b) => {
       if (sortMode === 'largest') return b.sizeInBytes - a.sizeInBytes;
       if (sortMode === 'name') return a.name.localeCompare(b.name, 'pl');
@@ -302,7 +408,7 @@ export default function App() {
 
   const breadcrumbSection =
     activeSection === 'setup'
-      ? 'Konfiguracja GitHub'
+      ? 'Konfiguracja i APK'
       : activeSection === 'apps'
         ? 'Moje aplikacje'
         : selectedRepoFilter
@@ -312,7 +418,7 @@ export default function App() {
   const sidebarContent = (
     <div className="flex h-full flex-col">
       {/* Brand Wordmark */}
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 px-5 dark:border-zinc-800/90">
         <button
           type="button"
           onClick={() => {
@@ -320,14 +426,14 @@ export default function App() {
             setSelectedRepoFilter(null);
             setMobileMenuOpen(false);
           }}
-          className="font-display text-base font-bold tracking-tight whitespace-nowrap text-slate-900 dark:text-slate-100"
+          className="font-display text-base font-bold tracking-tight whitespace-nowrap text-slate-900 dark:text-zinc-100"
         >
           ArtefaktHub
         </button>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden dark:text-slate-400 dark:hover:bg-slate-800"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden dark:text-zinc-400 dark:hover:bg-zinc-900"
           aria-label="Zamknij menu"
         >
           <X className="h-4 w-4" />
@@ -345,8 +451,8 @@ export default function App() {
           }}
           className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
             activeSection === 'artifacts' && !selectedRepoFilter
-              ? 'bg-blue-600/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
+              ? 'bg-blue-600/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-400'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100'
           }`}
         >
           <span className="flex items-center gap-2.5 whitespace-nowrap">
@@ -367,8 +473,8 @@ export default function App() {
           }}
           className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
             activeSection === 'apps'
-              ? 'bg-blue-600/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
+              ? 'bg-blue-600/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-400'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100'
           }`}
         >
           <span className="flex items-center gap-2.5 whitespace-nowrap">
@@ -389,8 +495,8 @@ export default function App() {
           }}
           className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
             activeSection === 'setup'
-              ? 'bg-blue-600/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
+              ? 'bg-blue-600/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-400'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100'
           }`}
         >
           <Settings2 className="h-4 w-4 shrink-0" />
@@ -399,9 +505,9 @@ export default function App() {
       </nav>
 
       {/* Tracked Repositories List */}
-      <div className="flex min-h-0 flex-1 flex-col border-t border-slate-200 px-3 pt-4 dark:border-slate-800">
+      <div className="flex min-h-0 flex-1 flex-col border-t border-slate-200 px-3 pt-4 dark:border-zinc-800/90">
         <div className="mb-2 flex items-center justify-between px-3">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <span className="text-xs font-medium text-slate-500 dark:text-zinc-500">
             Śledzone repozytoria
           </span>
           <button
@@ -410,7 +516,7 @@ export default function App() {
               setAddModalOpen(true);
               setMobileMenuOpen(false);
             }}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
             title="Dodaj repozytorium"
             aria-label="Dodaj repozytorium"
           >
@@ -420,7 +526,7 @@ export default function App() {
 
         <div className="flex-1 space-y-0.5 overflow-y-auto pb-3">
           {trackedRepos.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-slate-400 dark:text-slate-500">
+            <p className="px-3 py-2 text-xs text-slate-400 dark:text-zinc-600">
               Brak dodanych repozytoriów.
             </p>
           ) : (
@@ -446,12 +552,12 @@ export default function App() {
                   }}
                   className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
                     isSelected
-                      ? 'bg-slate-200/80 font-medium text-slate-900 dark:bg-slate-800 dark:text-slate-100'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100'
+                      ? 'bg-slate-200/80 font-medium text-slate-900 dark:bg-zinc-900 dark:text-zinc-100'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900/70 dark:hover:text-zinc-100'
                   }`}
                 >
                   <span className="truncate font-mono">{repo.fullName}</span>
-                  <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
+                  <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums dark:text-zinc-500">
                     {repoRes?.error ? '!' : readyCount}
                   </span>
                 </button>
@@ -462,27 +568,27 @@ export default function App() {
       </div>
 
       {/* GitHub Account Footer */}
-      <div className="shrink-0 border-t border-slate-200 p-3 dark:border-slate-800">
+      <div className="shrink-0 border-t border-slate-200 p-3 dark:border-zinc-800/90">
         {authStatus?.connected && authStatus.user ? (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-zinc-800 dark:bg-black">
             <div className="flex min-w-0 items-center gap-2.5">
               {authStatus.user.avatar_url && isSafeHttpsUrl(authStatus.user.avatar_url) ? (
                 <img
                   src={authStatus.user.avatar_url}
                   alt={authStatus.user.login}
                   referrerPolicy="no-referrer"
-                  className="h-7 w-7 shrink-0 rounded-full border border-slate-200 object-cover dark:border-slate-700"
+                  className="h-7 w-7 shrink-0 rounded-full border border-slate-200 object-cover dark:border-zinc-800"
                 />
               ) : (
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700 dark:bg-zinc-900 dark:text-zinc-200">
                   {authStatus.user.login.slice(0, 1).toUpperCase()}
                 </div>
               )}
               <div className="min-w-0">
-                <div className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                <div className="truncate text-xs font-medium text-slate-900 dark:text-zinc-100">
                   {authStatus.user.name || authStatus.user.login}
                 </div>
-                <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="truncate font-mono text-[11px] text-slate-500 dark:text-zinc-400">
                   @{authStatus.user.login}
                 </div>
               </div>
@@ -490,7 +596,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-900 dark:text-zinc-500 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
               title="Wyloguj z GitHub"
               aria-label="Wyloguj z GitHub"
             >
@@ -518,9 +624,9 @@ export default function App() {
   );
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-black dark:text-zinc-100">
       {/* Desktop Sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-slate-200 bg-white lg:block dark:border-slate-800 dark:bg-slate-900">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-slate-200 bg-white lg:block dark:border-zinc-800/90 dark:bg-zinc-950">
         {sidebarContent}
       </aside>
 
@@ -533,10 +639,10 @@ export default function App() {
           aria-label="Menu boczne"
         >
           <div
-            className="fixed inset-0 bg-slate-950/50 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-black/75 backdrop-blur-[1px]"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 h-full w-72 max-w-[85vw] border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <aside className="relative z-10 h-full w-72 max-w-[85vw] border-r border-slate-200 bg-white dark:border-zinc-800/90 dark:bg-zinc-950">
             {sidebarContent}
           </aside>
         </div>
@@ -546,13 +652,13 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <OfflineBanner />
 
-        {/* Top Bar (Contextual Breadcrumb + Clean Utility Actions + 1 Primary CTA) */}
-        <header className="sticky top-0 z-30 flex h-12 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-3.5 backdrop-blur-xs sm:px-6 lg:h-14 lg:gap-6 dark:border-slate-800 dark:bg-slate-900/95">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 flex h-12 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-3.5 backdrop-blur-xs sm:px-6 lg:h-14 lg:gap-6 dark:border-zinc-800/90 dark:bg-black/95">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+              className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 lg:hidden dark:text-zinc-300 dark:hover:bg-zinc-900"
               aria-label="Otwórz nawigację"
             >
               <Menu className="h-5 w-5" />
@@ -565,12 +671,12 @@ export default function App() {
                   setActiveSection('artifacts');
                   setSelectedRepoFilter(null);
                 }}
-                className="hidden whitespace-nowrap text-slate-500 transition-colors hover:text-slate-900 sm:inline dark:text-slate-400 dark:hover:text-slate-100"
+                className="hidden whitespace-nowrap text-slate-500 transition-colors hover:text-slate-900 sm:inline dark:text-zinc-400 dark:hover:text-zinc-100"
               >
                 ArtefaktHub
               </button>
-              <span className="hidden text-slate-300 sm:inline dark:text-slate-700">/</span>
-              <span className="truncate font-medium text-slate-900 dark:text-slate-100">
+              <span className="hidden text-slate-300 sm:inline dark:text-zinc-700">/</span>
+              <span className="truncate font-medium text-slate-900 dark:text-zinc-100">
                 {breadcrumbSection}
               </span>
             </nav>
@@ -585,7 +691,7 @@ export default function App() {
               type="button"
               onClick={() => void fetchAllArtifacts(trackedRepos)}
               disabled={loadingArtifacts || trackedRepos.length === 0}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:px-3 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:px-3 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
               title="Odśwież listę artefaktów z GitHub Actions"
               aria-label="Odśwież artefakty"
             >
@@ -596,9 +702,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-              title={theme === 'dark' ? 'Przełącz na jasny motyw' : 'Przełącz na ciemny motyw'}
-              aria-label={theme === 'dark' ? 'Jasny motyw' : 'Ciemny motyw'}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+              title={theme === 'dark' ? 'Przełącz na jasny motyw' : 'Przełącz na ciemny motyw OLED'}
+              aria-label={theme === 'dark' ? 'Jasny motyw' : 'Ciemny motyw OLED'}
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -619,23 +725,23 @@ export default function App() {
           {/* Page Heading */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
                 {activeSection === 'setup'
-                  ? 'Konfiguracja połączenia GitHub'
+                  ? 'Konfiguracja połączenia, Unzip i APK'
                   : activeSection === 'apps'
                     ? 'Śledzone aplikacje'
                     : selectedRepoFilter
                       ? selectedRepoFilter
                       : 'Gotowe artefakty z GitHub Actions'}
               </h1>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
                 {activeSection === 'setup'
-                  ? 'Zarządzaj integracją GitHub OAuth, limitami zapytań i uprawnieniami pobierania.'
+                  ? 'Zarządzaj integracją GitHub OAuth, folderem rozpakowywania (QuickShare) i budowaniem Android APK.'
                   : activeSection === 'apps'
                     ? 'Najnowsze paczki i buildy z każdego repozytorium w przejrzystym podziale na aplikacje.'
                     : canDirectDownload
-                      ? 'Wszystkie paczki buildów z Twoich repozytoriów gotowe do pobrania jednym kliknięciem.'
-                      : 'Podgląd publicznych artefaktów GitHub Actions. Połącz konto GitHub, aby pobierać paczki ZIP bezpośrednio i przeglądać prywatne repozytoria.'}
+                      ? 'Wszystkie paczki buildów gotowe do pobrania i automatycznego rozpakowania jednym kliknięciem.'
+                      : 'Podgląd publicznych artefaktów GitHub Actions. Połącz konto GitHub, aby pobierać i rozpakowywać paczki jednym kliknięciem.'}
               </p>
             </div>
 
@@ -654,42 +760,47 @@ export default function App() {
             <GitHubSetupView
               authStatus={authStatus}
               rateLimit={rateLimit}
+              unzipSettings={unzipSettings}
+              directoryName={directoryHandle?.name ?? null}
+              onUpdateUnzipSettings={setUnzipSettings}
+              onPickDirectory={handlePickDirectory}
+              onClearDirectory={handleClearDirectory}
               onConnected={() => void handleOAuthConnected()}
               onLogout={() => void handleLogout()}
             />
           ) : (
             <>
-              {/* Summary Strip (Flat 4-column metric bar with hairline dividers) */}
-              <div className="grid grid-cols-2 divide-x divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-y-0 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
+              {/* Summary Strip */}
+              <div className="grid grid-cols-2 divide-x divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-y-0 dark:divide-zinc-800/90 dark:border-zinc-800/90 dark:bg-zinc-950">
                 <div className="px-5 py-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
                     Śledzone aplikacje
                   </div>
-                  <div className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums dark:text-slate-100">
+                  <div className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums dark:text-zinc-100">
                     {summaryStats.reposCount}
                   </div>
                 </div>
                 <div className="px-5 py-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
                     Gotowe artefakty
                   </div>
-                  <div className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums dark:text-slate-100">
+                  <div className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums dark:text-zinc-100">
                     {summaryStats.readyCount}
                   </div>
                 </div>
                 <div className="px-5 py-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
                     Łączny rozmiar paczek
                   </div>
-                  <div className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums dark:text-slate-100">
+                  <div className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums dark:text-zinc-100">
                     {formatBytes(summaryStats.totalBytes)}
                   </div>
                 </div>
                 <div className="px-5 py-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
                     Ostatnia kompilacja
                   </div>
-                  <div className="mt-1 text-base font-semibold text-slate-900 tabular-nums dark:text-slate-100">
+                  <div className="mt-1 text-base font-semibold text-slate-900 tabular-nums dark:text-zinc-100">
                     {summaryStats.latestTimestamp
                       ? formatRelativeTime(summaryStats.latestTimestamp)
                       : '—'}
@@ -701,7 +812,7 @@ export default function App() {
               {globalError && (
                 <div
                   role="alert"
-                  className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-zinc-950 dark:text-red-400"
                 >
                   <span className="flex items-center gap-2">
                     <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -720,7 +831,7 @@ export default function App() {
               {activeSection === 'artifacts' && repoErrors.length > 0 && (
                 <div
                   role="status"
-                  className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300"
+                  className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-zinc-950 dark:text-amber-300"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-2 font-medium">
@@ -749,18 +860,18 @@ export default function App() {
                   <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                     <div className="flex flex-1 flex-wrap items-center gap-2.5">
                       <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
-                        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
                         <input
                           type="text"
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
                           placeholder="Szukaj artefaktu, apki, gałęzi..."
-                          className="h-9 w-full rounded-lg border border-slate-200 bg-white pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                          className="h-9 w-full rounded-lg border border-slate-200 bg-white pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
                         />
                       </div>
 
                       <div
-                        className="inline-flex items-center rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800/90"
+                        className="inline-flex items-center rounded-lg bg-slate-200/70 p-0.5 dark:border dark:border-zinc-800 dark:bg-zinc-950"
                         role="tablist"
                         aria-label="Filtr statusu artefaktów"
                       >
@@ -780,8 +891,8 @@ export default function App() {
                             onClick={() => setStatusFilter(tab.id)}
                             className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                               statusFilter === tab.id
-                                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-slate-100'
-                                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                                ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
+                                : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                             }`}
                           >
                             {tab.label}
@@ -791,13 +902,66 @@ export default function App() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {canDirectDownload && (
+                        <>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={unzipSettings.autoUnzip}
+                            onClick={() =>
+                              setUnzipSettings((prev) => ({
+                                ...prev,
+                                autoUnzip: !prev.autoUnzip,
+                              }))
+                            }
+                            className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                              unzipSettings.autoUnzip
+                                ? 'border-blue-600/40 bg-blue-600/10 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-900'
+                            }`}
+                            title="Automatycznie rozpakowuj pojedyncze pliki i instalatory (APK, EXE, DMG)"
+                          >
+                            <span
+                              className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
+                                unzipSettings.autoUnzip
+                                  ? 'bg-blue-600'
+                                  : 'bg-slate-300 dark:bg-zinc-700'
+                              }`}
+                            >
+                              <span
+                                className={`h-3 w-3 rounded-full bg-white transition-transform ${
+                                  unzipSettings.autoUnzip ? 'translate-x-3' : 'translate-x-0'
+                                }`}
+                              />
+                            </span>
+                            <span>Auto-unzip</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveSection('setup')}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-900"
+                            title="Ustaw folder docelowy rozpakowywania (np. QuickShare)"
+                          >
+                            <FolderOpen className="h-3.5 w-3.5 text-slate-500 dark:text-zinc-400" />
+                            <span className="max-w-[110px] truncate font-mono">
+                              {directoryHandle
+                                ? directoryHandle.name
+                                : unzipSettings.flatInFolder
+                                  ? 'Pobrane'
+                                  : unzipSettings.subfolderName || 'Pobrane'}
+                            </span>
+                          </button>
+                        </>
+                      )}
+
                       <select
                         value={platformFilter}
                         onChange={(e) =>
                           setPlatformFilter(e.target.value as 'all' | ArtifactPlatform)
                         }
                         aria-label="Filtruj według platformy"
-                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-blue-600 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200"
                       >
                         <option value="all">Wszystkie platformy</option>
                         <option value="android">Android (APK / AAB)</option>
@@ -813,7 +977,7 @@ export default function App() {
                         value={sortMode}
                         onChange={(e) => setSortMode(e.target.value as SortMode)}
                         aria-label="Sortowanie"
-                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-blue-600 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200"
                       >
                         <option value="newest">Sortuj: Najnowsze</option>
                         <option value="largest">Sortuj: Największe</option>
@@ -828,8 +992,13 @@ export default function App() {
                     artifacts={filteredArtifacts}
                     loading={loadingArtifacts}
                     canDirectDownload={canDirectDownload}
+                    autoUnzip={unzipSettings.autoUnzip}
+                    hasCustomFolder={Boolean(directoryHandle)}
                     hasTrackedRepos={trackedRepos.length > 0}
                     onSelectRepo={(repoFullName) => setSelectedRepoFilter(repoFullName)}
+                    onInspectContents={(artifact) => setInspectingArtifact(artifact)}
+                    onDownloadArtifact={handleDownloadArtifact}
+                    onShareArtifact={handleShareArtifact}
                     onOpenAddModal={() => setAddModalOpen(true)}
                     onCopySuccess={showToast}
                   />
@@ -840,10 +1009,14 @@ export default function App() {
                   resultsByRepo={resultsByRepo}
                   loading={loadingArtifacts}
                   canDirectDownload={canDirectDownload}
+                  autoUnzip={unzipSettings.autoUnzip}
+                  hasCustomFolder={Boolean(directoryHandle)}
                   onSelectRepo={(repoFullName) => {
                     setSelectedRepoFilter(repoFullName);
                     setActiveSection('artifacts');
                   }}
+                  onInspectContents={(artifact) => setInspectingArtifact(artifact)}
+                  onDownloadArtifact={handleDownloadArtifact}
                   onRemoveRepo={handleRemoveRepo}
                   onOpenAddModal={() => setAddModalOpen(true)}
                 />
@@ -856,7 +1029,7 @@ export default function App() {
       {/* Mobile Thumb-Zone Bottom Tab Bar (< lg) */}
       <nav
         aria-label="Nawigacja mobilna"
-        className="fixed right-0 bottom-0 left-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
+        className="fixed right-0 bottom-0 left-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden dark:border-zinc-800/90 dark:bg-black/95"
       >
         <div className="grid h-14 grid-cols-4 items-center">
           <button
@@ -868,7 +1041,7 @@ export default function App() {
             className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
               activeSection === 'artifacts'
                 ? 'text-blue-600 dark:text-blue-400'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-slate-500 dark:text-zinc-500'
             }`}
           >
             <Layers className="h-5 w-5" />
@@ -884,7 +1057,7 @@ export default function App() {
             className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
               activeSection === 'apps'
                 ? 'text-blue-600 dark:text-blue-400'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-slate-500 dark:text-zinc-500'
             }`}
           >
             <FolderGit2 className="h-5 w-5" />
@@ -894,7 +1067,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setAddModalOpen(true)}
-            className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-slate-500 transition-colors hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400"
+            className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-slate-500 transition-colors hover:text-blue-600 dark:text-zinc-500 dark:hover:text-blue-400"
           >
             <Plus className="h-5 w-5" />
             <span>Dodaj</span>
@@ -909,11 +1082,11 @@ export default function App() {
             className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
               activeSection === 'setup'
                 ? 'text-blue-600 dark:text-blue-400'
-                : 'text-slate-500 dark:text-slate-400'
+                : 'text-slate-500 dark:text-zinc-500'
             }`}
           >
             <Settings2 className="h-5 w-5" />
-            <span>APK / GitHub</span>
+            <span>Ustawienia</span>
           </button>
         </div>
       </nav>
@@ -928,12 +1101,20 @@ export default function App() {
         connectedLogin={authStatus?.user?.login ?? null}
       />
 
+      {/* ZIP Contents Inspector Modal */}
+      <ArtifactContentsModal
+        artifact={inspectingArtifact}
+        onClose={() => setInspectingArtifact(null)}
+        onDownloadUrl={handleDownloadUrl}
+        onShareUrl={handleShareUrl}
+      />
+
       {/* Subtle Toast Notification */}
       {toastMessage && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed right-4 bottom-20 z-50 rounded-lg border border-slate-200 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg lg:right-5 lg:bottom-5 dark:border-slate-700 dark:bg-slate-100 dark:text-slate-900"
+          className="fixed right-4 bottom-20 z-50 rounded-lg border border-slate-200 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg lg:right-5 lg:bottom-5 dark:border-zinc-800 dark:bg-zinc-100 dark:text-black"
         >
           {toastMessage}
         </div>

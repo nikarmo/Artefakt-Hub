@@ -200,7 +200,7 @@ export function AddRepoModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-repo-modal-title"
@@ -208,20 +208,20 @@ export function AddRepoModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="max-h-[90vh] w-full overflow-y-auto rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-xl sm:max-w-2xl sm:rounded-xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto mt-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+      <div className="max-h-[90vh] w-full overflow-y-auto rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-xl sm:max-w-2xl sm:rounded-xl sm:pb-0 dark:border-zinc-800 dark:bg-zinc-950">
+        <div className="mx-auto mt-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-zinc-700" />
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-zinc-800/90">
           <h2
             id="add-repo-modal-title"
-            className="text-base font-semibold text-slate-900 dark:text-slate-100"
+            className="text-base font-semibold text-slate-900 dark:text-zinc-100"
           >
             Dodaj aplikacje z GitHub Actions
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
             aria-label="Zamknij okno"
           >
             <X className="h-4 w-4" />
@@ -229,15 +229,15 @@ export function AddRepoModal({
         </div>
 
         {/* Mode Switch */}
-        <div className="border-b border-slate-200 px-6 py-3 dark:border-slate-800">
-          <div className="inline-flex rounded-lg bg-slate-100 p-1 dark:bg-slate-800/80">
+        <div className="border-b border-slate-200 px-6 py-3 dark:border-zinc-800/90">
+          <div className="inline-flex rounded-lg bg-slate-100 p-1 dark:bg-black dark:border dark:border-zinc-800">
             <button
               type="button"
               onClick={() => setTab('single')}
               className={`rounded-md px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                 tab === 'single'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100'
               }`}
             >
               Pojedyncze repozytorium
@@ -247,8 +247,8 @@ export function AddRepoModal({
               onClick={() => setTab('import')}
               className={`rounded-md px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                 tab === 'import'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100'
               }`}
             >
               Importuj z konta / organizacji
@@ -269,13 +269,13 @@ export function AddRepoModal({
               >
                 <label
                   htmlFor="repo-input"
-                  className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                  className="block text-sm font-medium text-slate-700 dark:text-zinc-300"
                 >
                   Nazwa lub adres URL repozytorium GitHub
                 </label>
                 <div className="flex flex-col gap-2.5 sm:flex-row">
                   <div className="relative flex-1">
-                    <FolderGit2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <FolderGit2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
                     <input
                       id="repo-input"
                       type="text"
@@ -285,7 +285,7 @@ export function AddRepoModal({
                         if (singleError) setSingleError(null);
                       }}
                       placeholder="np. właściciel/moja-apka lub https://github.com/..."
-                      className="h-10 w-full rounded-lg border border-slate-300 bg-white pr-3 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white pr-3 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none dark:border-zinc-800 dark:bg-black dark:text-zinc-100 dark:placeholder:text-zinc-600"
                       autoFocus
                     />
                   </div>
@@ -310,8 +310,8 @@ export function AddRepoModal({
               </form>
 
               {/* Quick public suggestions */}
-              <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
-                <p className="mb-2.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+              <div className="border-t border-slate-200 pt-4 dark:border-zinc-800/90">
+                <p className="mb-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400">
                   Szybkie przykłady publicznych repozytoriów z aktywnymi artefaktami
                 </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -323,13 +323,13 @@ export function AddRepoModal({
                         type="button"
                         disabled={alreadyAdded || singleLoading}
                         onClick={() => void handleAddSingle(item.fullName)}
-                        className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:cursor-default disabled:opacity-60 dark:border-slate-800 dark:hover:border-slate-700 dark:hover:bg-slate-800/60"
+                        className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:cursor-default disabled:opacity-60 dark:border-zinc-800 dark:bg-black dark:hover:border-zinc-700 dark:hover:bg-zinc-900"
                       >
                         <div className="min-w-0 pr-2">
-                          <div className="truncate font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
+                          <div className="truncate font-mono text-xs font-medium text-slate-900 dark:text-zinc-100">
                             {item.label}
                           </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400">
+                          <div className="text-xs text-slate-500 dark:text-zinc-400">
                             {item.hint}
                           </div>
                         </div>
@@ -347,19 +347,19 @@ export function AddRepoModal({
               <div className="flex flex-col gap-2.5 sm:flex-row">
                 <form onSubmit={handleSearchUserRepos} className="flex flex-1 gap-2">
                   <div className="relative flex-1">
-                    <User className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <User className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
                     <input
                       type="text"
                       value={usernameInput}
                       onChange={(e) => setUsernameInput(e.target.value)}
                       placeholder="Nazwa użytkownika lub organizacji GitHub..."
-                      className="h-10 w-full rounded-lg border border-slate-300 bg-white pr-3 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white pr-3 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none dark:border-zinc-800 dark:bg-black dark:text-zinc-100"
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={importLoading || !usernameInput.trim()}
-                    className="h-10 shrink-0 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    className="h-10 shrink-0 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-zinc-800 dark:bg-black dark:text-zinc-100 dark:hover:bg-zinc-900"
                   >
                     Pobierz listę
                   </button>
@@ -370,7 +370,7 @@ export function AddRepoModal({
                     type="button"
                     onClick={() => void handleLoadOwnRepos()}
                     disabled={importLoading}
-                    className="h-10 shrink-0 rounded-lg bg-slate-900 px-4 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                    className="h-10 shrink-0 rounded-lg bg-slate-900 px-4 text-sm font-medium whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-black dark:hover:bg-white"
                   >
                     {connectedLogin ? `Moje (${connectedLogin})` : 'Moje repozytoria'}
                   </button>
@@ -385,31 +385,31 @@ export function AddRepoModal({
 
               {importRepos.length > 0 && (
                 <div className="relative">
-                  <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
                   <input
                     type="text"
                     value={importFilter}
                     onChange={(e) => setImportFilter(e.target.value)}
                     placeholder="Filtruj pobrane repozytoria..."
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-black dark:text-zinc-100"
                   />
                 </div>
               )}
 
-              <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800">
+              <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200 dark:border-zinc-800/90">
                 {importLoading ? (
-                  <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500">
+                  <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500 dark:text-zinc-400">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>Pobieranie listy repozytoriów z GitHub...</span>
                   </div>
                 ) : filteredImportRepos.length === 0 ? (
-                  <div className="px-4 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+                  <div className="px-4 py-10 text-center text-sm text-slate-500 dark:text-zinc-400">
                     {importRepos.length === 0
                       ? 'Wpisz nazwę użytkownika lub organizacji GitHub, aby wczytać repozytoria do wyboru.'
                       : 'Brak repozytoriów pasujących do filtra.'}
                   </div>
                 ) : (
-                  <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+                  <ul className="divide-y divide-slate-200 dark:divide-zinc-800/90">
                     {filteredImportRepos.map((repo) => {
                       const alreadyTracked = trackedSet.has(repo.full_name.toLowerCase());
                       const isSelected = selectedFullNames.has(repo.full_name);
@@ -419,27 +419,27 @@ export function AddRepoModal({
                             type="button"
                             disabled={alreadyTracked}
                             onClick={() => toggleSelection(repo.full_name)}
-                            className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-slate-50 disabled:cursor-default disabled:opacity-55 dark:hover:bg-slate-800/60"
+                            className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-slate-50 disabled:cursor-default disabled:opacity-55 dark:hover:bg-zinc-900/70"
                           >
                             <span
                               className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                                 alreadyTracked || isSelected
                                   ? 'border-blue-600 bg-blue-600 text-white'
-                                  : 'border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950'
+                                  : 'border-slate-300 bg-white dark:border-zinc-700 dark:bg-black'
                               }`}
                             >
                               {(alreadyTracked || isSelected) && <Check className="h-3 w-3" />}
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
-                                <span className="truncate font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
+                                <span className="truncate font-mono text-xs font-medium text-slate-900 dark:text-zinc-100">
                                   {repo.full_name}
                                 </span>
                                 {repo.private && (
-                                  <Lock className="h-3 w-3 shrink-0 text-slate-400" aria-label="Prywatne" />
+                                  <Lock className="h-3 w-3 shrink-0 text-slate-400 dark:text-zinc-500" aria-label="Prywatne" />
                                 )}
                               </div>
-                              <div className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                              <div className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-slate-500 dark:text-zinc-400">
                                 {repo.language && <span>{repo.language}</span>}
                                 {repo.language && repo.pushed_at && <span aria-hidden="true">·</span>}
                                 {repo.pushed_at && (
@@ -462,14 +462,14 @@ export function AddRepoModal({
               </div>
 
               <div className="flex items-center justify-between pt-1">
-                <span className="text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                <span className="text-xs text-slate-500 tabular-nums dark:text-zinc-400">
                   Zaznaczono: {selectedFullNames.size}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={onClose}
-                    className="h-9 rounded-lg border border-slate-300 px-3.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    className="h-9 rounded-lg border border-slate-300 px-3.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
                   >
                     Anuluj
                   </button>
