@@ -35,8 +35,15 @@ export function getExpectedOrigin(): string {
   return new URL(getAppUrl()).origin;
 }
 
+const CAPACITOR_ORIGINS = new Set([
+  'https://localhost',
+  'capacitor://localhost',
+  'http://localhost',
+]);
+
 export function isAllowedRequestOrigin(originHeader: string | undefined): boolean {
-  return Boolean(originHeader && originHeader === getExpectedOrigin());
+  if (!originHeader) return false;
+  return originHeader === getExpectedOrigin() || CAPACITOR_ORIGINS.has(originHeader);
 }
 
 export function getRedirectUri(callbackPath = '/auth/callback'): string {

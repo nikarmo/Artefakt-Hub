@@ -35,10 +35,10 @@ jobs:
       - name: Pobierz kod źródłowy
         uses: actions/checkout@v7
 
-      - name: Skonfiguruj Node.js 22
+      - name: Skonfiguruj Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Skonfiguruj Java 21 (Wymagane przez Gradle / Capacitor)
         uses: actions/setup-java@v6

@@ -19,6 +19,12 @@ import {
 } from '../lib/folderUnzip';
 import { GitHubConnectButton } from './GitHubConnectButton';
 import { PWAInstallButton } from './PWAInstallButton';
+import {
+  getApiBaseUrl,
+  getDefaultApiBaseUrl,
+  loadCustomApiBaseUrl,
+  saveCustomApiBaseUrl,
+} from '../lib/apiBase';
 
 interface GitHubSetupViewProps {
   authStatus: AuthStatusResponse | null;
@@ -44,7 +50,30 @@ export function GitHubSetupView({
   onLogout,
 }: GitHubSetupViewProps) {
   const [copiedField, setCopiedField] = useState<'homepage' | 'callback' | null>(null);
+  const [backendUrlInput, setBackendUrlInput] = useState<string>(() => loadCustomApiBaseUrl());
+  const [backendUrlMsg, setBackendUrlMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null,
+  );
   const { isInstalled, isNativeApp } = usePWAInstall();
+
+  const defaultBackendUrl = getDefaultApiBaseUrl();
+  const activeBackendUrl = getApiBaseUrl();
+
+  const handleSaveBackendUrl = () => {
+    const res = saveCustomApiBaseUrl(backendUrlInput);
+    if (!res.ok) {
+      setBackendUrlMsg({ type: 'err', text: res.error });
+      return;
+    }
+    setBackendUrlInput(res.value);
+    setBackendUrlMsg({
+      type: 'ok',
+      text: res.value
+        ? `Zapisano adres serwera: ${res.value}`
+        : 'Przywrócono domyślny adres serwera.',
+    });
+    onConnected();
+  };
 
   const homepageUrl =
     typeof window !== 'undefined'
@@ -381,6 +410,79 @@ export function GitHubSetupView({
             ) oraz rosnącego <code className="font-mono">versionCode</code> — dzięki temu nowe
             wersje APK instalują się jako aktualizacja bez odinstalowywania aplikacji.
           </p>
+        </div>
+
+        {/* Backend Server URL for Mobile APK */}
+        <div className="mt-4 space-y-2.5 border-t border-slate-200 pt-4 dark:border-zinc-800/90">
+          <div>
+            <label
+              htmlFor="backend-url-input"
+              className="block text-xs font-medium text-slate-700 dark:text-zinc-300"
+            >
+              Adres serwera backendu (dla aplikacji Android APK)
+            </label>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
+              Aplikacja mobilna łączy się z tym serwerem i automatycznie korzysta ze skonfigurowanych
+              tam sekretów GitHub (<code className="font-mono">GITHUB_TOKEN</code> / OAuth) — bez
+              zapisywania kluczy na telefonie.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              id="backend-url-input"
+              type="url"
+              value={backendUrlInput}
+              onChange={(e) => {
+                setBackendUrlInput(e.target.value);
+                setBackendUrlMsg(null);
+              }}
+              placeholder={defaultBackendUrl || homepageUrl}
+              className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-800 dark:bg-black dark:text-zinc-100 dark:placeholder:text-zinc-600"
+            />
+            <div className="flex shrink-0 items-center gap-2">
+              {backendUrlInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveCustomApiBaseUrl('');
+                    setBackendUrlInput('');
+                    setBackendUrlMsg({
+                      type: 'ok',
+                      text: 'Przywrócono domyślny adres serwera.',
+                    });
+                    onConnected();
+                  }}
+                  className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-black dark:text-zinc-300 dark:hover:bg-zinc-900"
+                >
+                  Domyślny
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleSaveBackendUrl}
+                className="inline-flex h-9 items-center rounded-lg bg-slate-900 px-3.5 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-slate-800 dark:bg-zinc-100 dark:text-black dark:hover:bg-white"
+              >
+                Zapisz adres
+              </button>
+            </div>
+          </div>
+          <div className="text-xs text-slate-500 dark:text-zinc-400">
+            Aktywny backend:{' '}
+            <code className="font-mono text-slate-700 dark:text-zinc-300">
+              {activeBackendUrl || homepageUrl}
+            </code>
+          </div>
+          {backendUrlMsg && (
+            <p
+              className={`text-xs ${
+                backendUrlMsg.type === 'err'
+                  ? 'text-red-600 dark:text-red-400'
+                  : 'text-emerald-700 dark:text-emerald-400'
+              }`}
+            >
+              {backendUrlMsg.text}
+            </p>
+          )}
         </div>
       </section>
 

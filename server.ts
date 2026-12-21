@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
@@ -64,10 +65,15 @@ const CAPACITOR_ALLOWED_ORIGINS = new Set([
 
 app.use('/api', (req, res, next) => {
   const origin = req.headers.origin;
-  if (origin && CAPACITOR_ALLOWED_ORIGINS.has(origin) && (req.method === 'GET' || req.method === 'OPTIONS')) {
+  if (
+    origin &&
+    CAPACITOR_ALLOWED_ORIGINS.has(origin) &&
+    (req.method === 'GET' || req.method === 'POST' || req.method === 'OPTIONS')
+  ) {
     res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -588,9 +594,15 @@ app.get('/api/github/repos/:owner/:repo/artifacts/:artifactId/download', async (
 
 async function startServer() {
   const port = Number(process.env['PORT'] || 3000);
+  const httpServer = http.createServer(app);
+
   if (process.env['NODE_ENV'] !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -602,7 +614,7 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`ArtefaktHub server listening on http://0.0.0.0:${port}`);
   });
 }
