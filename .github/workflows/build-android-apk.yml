@@ -58,6 +58,12 @@ jobs:
             echo "Ostrzeżenie: nie znaleziono sdkmanager w $SDKMANAGER — Gradle pobierze komponenty SDK automatycznie."
           fi
 
+      - name: Przywróć lub zapisz stały klucz podpisu Debug (cache)
+        uses: actions/cache@v6
+        with:
+          path: ~/.android/debug.keystore
+          key: artefakthub-android-debug-keystore-v1
+
       - name: Zainstaluj zależności npm
         run: |
           if [ -f package-lock.json ]; then
@@ -110,11 +116,24 @@ jobs:
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
           else
-            # Stały klucz Debug w repozytorium (.github/signing/debug.keystore) zapewnia identyczny
-            # podpis na każdym buildzie — Android pozwala zaktualizować aplikację bez jej usuwania.
-            echo "Używam stałego klucza podpisu .github/signing/debug.keystore (aktualizacja in-place bez usuwania)."
+            # Stały klucz Debug w ~/.android/debug.keystore (zapamiętywany w GitHub Actions Cache)
+            # zapewnia ten sam podpis na kolejnych buildach, umożliwiając aktualizację bez usuwania aplikacji.
             mkdir -p "$HOME/.android"
-            cp ../.github/signing/debug.keystore "$HOME/.android/debug.keystore"
+            if [ ! -f "$HOME/.android/debug.keystore" ]; then
+              echo "Generuję stały klucz podpisu Debug (zostanie zapisany w cache GitHub Actions)."
+              keytool -genkeypair -v \
+                -keystore "$HOME/.android/debug.keystore" \
+                -storetype PKCS12 \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10950 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            else
+              echo "Przywrócono stały klucz podpisu Debug z cache (aktualizacja in-place bez usuwania)."
+            fi
             keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
             ANDROID_USER_HOME="$HOME/.android" ./gradlew assembleDebug --no-daemon
           fi

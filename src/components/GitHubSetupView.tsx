@@ -390,11 +390,8 @@ export function GitHubSetupView({
 
         <div className="mt-4 border-t border-slate-200 pt-4 text-xs text-slate-500 dark:border-zinc-800/90 dark:text-zinc-400">
           <p>
-            Każda kolejna kompilacja używa stałego klucza podpisu (
-            <code className="font-mono text-slate-700 dark:text-zinc-300">
-              .github/signing/debug.keystore
-            </code>{' '}
-            lub Twoich sekretów{' '}
+            Workflow automatycznie utrzymuje stały klucz podpisu Debug w cache GitHub Actions (a po
+            dodaniu sekretów{' '}
             <code className="font-mono text-slate-700 dark:text-zinc-300">
               ANDROID_KEYSTORE_BASE64
             </code>
@@ -406,9 +403,10 @@ export function GitHubSetupView({
             <code className="font-mono text-slate-700 dark:text-zinc-300">ANDROID_KEY_ALIAS</code>,{' '}
             <code className="font-mono text-slate-700 dark:text-zinc-300">
               ANDROID_KEY_PASSWORD
-            </code>
-            ) oraz rosnącego <code className="font-mono">versionCode</code> — dzięki temu nowe
-            wersje APK instalują się jako aktualizacja bez odinstalowywania aplikacji.
+            </code>{' '}
+            podpisuje paczkę permanentnym kluczem Release) oraz zwiększa{' '}
+            <code className="font-mono">versionCode</code> — dzięki temu nowe wersje APK instalują
+            się jako aktualizacja bez odinstalowywania aplikacji.
           </p>
         </div>
 
