@@ -470,7 +470,9 @@ export function GitHubSetupView({
             {isNativeApp ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                 <Smartphone className="h-4 w-4" />
-                <span>Uruchomiono jako aplikacja Android</span>
+                <span>
+                  Aplikacja Android{import.meta.env.VITE_APP_VERSION ? ` v${import.meta.env.VITE_APP_VERSION}` : ''}
+                </span>
               </span>
             ) : isInstalled ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">

@@ -75,7 +75,26 @@ jobs:
       - name: Zbuduj aplikację webową (Vite)
         env:
           VITE_API_BASE_URL: ${{ vars.APP_BACKEND_URL || 'https://ais-pre-ixl5sl76qhqpmz4ygnkhmb-1028676771154.europe-west2.run.app' }}
-        run: npm run build
+        run: |
+          BUILD_NUM=$((100 + ${{ github.run_number }}))
+          VITE_APP_VERSION="1.0.${BUILD_NUM}" npm run build
+          # W natywnym APK podmieniamy sw.js na czyszczący worker, aby po aktualizacji APK
+          # natychmiast usunąć stary cache PWA ze starszych wersji bez odinstalowywania aplikacji.
+          cat <<'EOF' > dist/sw.js
+          self.addEventListener('install', () => {
+            self.skipWaiting();
+          });
+          self.addEventListener('activate', (event) => {
+            event.waitUntil((async () => {
+              const keys = await caches.keys();
+              await Promise.all(keys.map((key) => caches.delete(key)));
+              await self.registration.unregister();
+              const clients = await self.clients.matchAll({ type: 'window' });
+              clients.forEach((client) => client.navigate(client.url));
+            })());
+          });
+          EOF
+          rm -f dist/registerSW.js
 
       - name: Przygotuj projekt Android (Capacitor)
         env:
@@ -85,6 +104,51 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+
+      - name: Skonfiguruj bezpieczne marginesy pasków systemowych w MainActivity (Android 15+)
+        run: |
+          MAIN_ACTIVITY=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
+          if [ -z "$MAIN_ACTIVITY" ]; then
+            echo "Błąd: nie znaleziono MainActivity.java" >&2
+            exit 1
+          fi
+          PKG_LINE=$(grep -m 1 '^package ' "$MAIN_ACTIVITY")
+          cat <<EOF > "$MAIN_ACTIVITY"
+          ${PKG_LINE}
+
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.view.View;
+          import androidx.activity.EdgeToEdge;
+          import androidx.core.graphics.Insets;
+          import androidx.core.view.ViewCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  EdgeToEdge.enable(this);
+                  getWindow().getDecorView().setBackgroundColor(Color.BLACK);
+
+                  View contentView = findViewById(android.R.id.content);
+                  ViewCompat.setOnApplyWindowInsetsListener(contentView, (view, windowInsets) -> {
+                      Insets systemBars = windowInsets.getInsets(
+                          WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                      );
+                      Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+                      boolean imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());
+                      int bottomInset = imeVisible ? Math.max(systemBars.bottom, ime.bottom) : systemBars.bottom;
+                      view.setPadding(systemBars.left, systemBars.top, systemBars.right, bottomInset);
+                      return WindowInsetsCompat.CONSUMED;
+                  });
+                  ViewCompat.requestApplyInsets(contentView);
+              }
+          }
+          EOF
+          echo "Zaktualizowano $MAIN_ACTIVITY:"
+          head -n 25 "$MAIN_ACTIVITY"
 
       - name: Skonfiguruj wersję aplikacji (aktualizacja bez odinstalowywania)
         run: |

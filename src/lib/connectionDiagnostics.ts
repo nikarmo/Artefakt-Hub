@@ -13,6 +13,7 @@ export interface DiagnosticCheckItem {
 
 export interface ConnectionDiagnosticReport {
   timestamp: string;
+  appVersion: string;
   platform: string;
   appOrigin: string;
   online: boolean;
@@ -49,6 +50,7 @@ function describeFetchError(err: unknown): string {
 
 export async function runConnectionDiagnostics(sampleRepo?: string): Promise<ConnectionDiagnosticReport> {
   const timestamp = new Date().toISOString();
+  const appVersion = (import.meta.env.VITE_APP_VERSION || 'web').trim();
   const isNative = isNativeCapacitorApp();
   const isStandalone =
     typeof window !== 'undefined' &&
@@ -270,6 +272,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
   const rawLines = [
     `=== ArtefaktHub — Raport diagnostyczny ===`,
     `Czas: ${timestamp}`,
+    `Wersja aplikacji: ${appVersion}`,
     `Platforma: ${platform}`,
     `Origin: ${appOrigin}`,
     `Online: ${online}`,
@@ -286,6 +289,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
 
   return {
     timestamp,
+    appVersion,
     platform,
     appOrigin,
     online,
