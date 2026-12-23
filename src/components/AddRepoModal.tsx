@@ -13,6 +13,10 @@ import type { GitHubRepoSummary, TrackedRepo } from '../types/github';
 import { formatRelativeTime, parseGitHubRepoInput } from '../lib/formatters';
 import { SUGGESTED_PUBLIC_REPOS } from '../lib/storage';
 import { apiUrl } from '../lib/apiBase';
+import {
+  fetchPublicRepoDirect,
+  fetchPublicUserReposDirect,
+} from '../lib/directGithubClient';
 
 interface AddRepoModalProps {
   open: boolean;
@@ -82,31 +86,59 @@ export function AddRepoModal({
     setSingleLoading(true);
     setSingleError(null);
     try {
-      const resp = await fetch(
-        apiUrl(`/api/github/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`),
-        { credentials: 'include' },
-      );
-      const data = (await resp.json()) as { repo?: GitHubRepoSummary; error?: string };
-      if (!resp.ok || !data.repo) {
-        setSingleError(data.error || 'Nie udało się zweryfikować repozytorium.');
+      let verifiedRepo: GitHubRepoSummary | null = null;
+      let backendError: string | null = null;
+      let shouldFallbackDirect = false;
+
+      try {
+        const resp = await fetch(
+          apiUrl(`/api/github/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`),
+          { credentials: 'include' },
+        );
+        const contentType = resp.headers.get('content-type') || '';
+        if (!contentType.toLowerCase().includes('application/json')) {
+          shouldFallbackDirect = true;
+        } else {
+          const data = (await resp.json()) as { repo?: GitHubRepoSummary; error?: string };
+          if (resp.ok && data.repo) {
+            verifiedRepo = data.repo;
+          } else {
+            backendError = data.error || 'Nie udało się zweryfikować repozytorium.';
+          }
+        }
+      } catch {
+        shouldFallbackDirect = true;
+      }
+
+      if (shouldFallbackDirect) {
+        const direct = await fetchPublicRepoDirect(parsed.owner, parsed.repo);
+        if (direct.ok) {
+          verifiedRepo = direct.repo;
+        } else {
+          backendError = direct.error;
+        }
+      }
+
+      if (!verifiedRepo) {
+        setSingleError(backendError || 'Nie udało się zweryfikować repozytorium.');
         return;
       }
 
       onAddRepos([
         {
-          fullName: data.repo.full_name,
-          owner: data.repo.owner,
-          name: data.repo.name,
-          description: data.repo.description,
-          private: data.repo.private,
-          htmlUrl: data.repo.html_url,
+          fullName: verifiedRepo.full_name,
+          owner: verifiedRepo.owner,
+          name: verifiedRepo.name,
+          description: verifiedRepo.description,
+          private: verifiedRepo.private,
+          htmlUrl: verifiedRepo.html_url,
           addedAt: new Date().toISOString(),
         },
       ]);
       setSingleInput('');
       onClose();
     } catch {
-      setSingleError('Błąd połączenia z serwerem. Spróbuj ponownie.');
+      setSingleError('Błąd połączenia z GitHub API. Spróbuj ponownie.');
     } finally {
       setSingleLoading(false);
     }
@@ -140,18 +172,46 @@ export function AddRepoModal({
     setImportError(null);
     setSelectedFullNames(new Set());
     try {
-      const resp = await fetch(apiUrl(`/api/github/users/${encodeURIComponent(cleaned)}/repos`), {
-        credentials: 'include',
-      });
-      const data = (await resp.json()) as { repos?: GitHubRepoSummary[]; error?: string };
-      if (!resp.ok || !data.repos) {
-        setImportError(data.error || 'Nie znaleziono repozytoriów dla tej nazwy.');
+      let reposFound: GitHubRepoSummary[] | null = null;
+      let errMsg: string | null = null;
+      let shouldFallbackDirect = false;
+
+      try {
+        const resp = await fetch(apiUrl(`/api/github/users/${encodeURIComponent(cleaned)}/repos`), {
+          credentials: 'include',
+        });
+        const contentType = resp.headers.get('content-type') || '';
+        if (!contentType.toLowerCase().includes('application/json')) {
+          shouldFallbackDirect = true;
+        } else {
+          const data = (await resp.json()) as { repos?: GitHubRepoSummary[]; error?: string };
+          if (resp.ok && data.repos) {
+            reposFound = data.repos;
+          } else {
+            errMsg = data.error || 'Nie znaleziono repozytoriów dla tej nazwy.';
+          }
+        }
+      } catch {
+        shouldFallbackDirect = true;
+      }
+
+      if (shouldFallbackDirect) {
+        const direct = await fetchPublicUserReposDirect(cleaned);
+        if (direct.ok) {
+          reposFound = direct.repos;
+        } else {
+          errMsg = direct.error;
+        }
+      }
+
+      if (!reposFound) {
+        setImportError(errMsg || 'Nie znaleziono repozytoriów dla tej nazwy.');
         setImportRepos([]);
         return;
       }
-      setImportRepos(data.repos);
+      setImportRepos(reposFound);
     } catch {
-      setImportError('Błąd połączenia z serwerem.');
+      setImportError('Błąd połączenia z GitHub API.');
     } finally {
       setImportLoading(false);
     }

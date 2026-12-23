@@ -1,3 +1,4 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { apiUrl, getApiBaseUrl, getDefaultApiBaseUrl, isNativeCapacitorApp } from './apiBase';
 import { APP_VERSION_INFO } from './appVersion';
 import type { AuthStatusResponse, BatchArtifactsResponse } from '../types/github';
@@ -105,9 +106,11 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
         details: `URL: ${statusUrl}\nContent-Type: ${contentType}\nOdpowiedź: ${bodyPreview || '(pusta)'}`,
       });
       diagnosis =
-        resp.status === 401 || resp.status === 403
-          ? 'Serwer odrzucił dostęp (401/403). Sprawdź, czy aplikacja w AI Studio została opublikowana publicznie (Shared URL) i czy adres backendu jest aktualny.'
-          : `Backend zwrócił kod HTTP ${resp.status}. Sprawdź logi serwera lub poprawność adresu backendu.`;
+        resp.status === 404
+          ? 'Serwer zwrócił HTTP 404 — aplikacja pod tym adresem nie jest jeszcze opublikowana (Publish w AI Studio). Opublikuj ją i wklej publiczny adres Cloud Run w polu „Adres serwera backendu”.'
+          : resp.status === 401 || resp.status === 403
+            ? 'Serwer odrzucił dostęp (401/403). Sprawdź, czy aplikacja została opublikowana publicznie i czy adres backendu jest aktualny.'
+            : `Backend zwrócił kod HTTP ${resp.status}. Sprawdź logi serwera lub poprawność adresu backendu.`;
     } else if (!contentType.toLowerCase().includes('application/json')) {
       const bodyPreview = (await resp.text()).slice(0, 180).replace(/\s+/g, ' ').trim();
       checks.push({
@@ -118,7 +121,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
         details: `URL: ${statusUrl}\nPodgląd: ${bodyPreview || '(pusta odpowiedź)'}`,
       });
       diagnosis =
-        'Serwer zwrócił stronę HTML zamiast API JSON — najczęstsza przyczyna to przekierowanie na ekran logowania Google (aplikacja Shared w AI Studio nie jest udostępniona publicznie) albo błędny adres backendu.';
+        'Serwer zwrócił stronę HTML zamiast API JSON — aplikacja pod tym adresem wymaga logowania Google albo nie jest opublikowanym backendem Cloud Run.';
     } else {
       authData = (await resp.json()) as AuthStatusResponse;
       statusSucceeded = true;
@@ -136,7 +139,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
       });
       if (!authData.canDirectDownload) {
         diagnosis =
-          'Połączenie z backendem działa, ale na serwerze nie wykryto GITHUB_TOKEN ani sesji OAuth. Dodaj GITHUB_TOKEN w AI Studio (Settings > Secrets) i opublikuj ponownie wersję Shared.';
+          'Połączenie z backendem działa, ale na serwerze nie wykryto GITHUB_TOKEN ani sesji OAuth. Dodaj GITHUB_TOKEN w AI Studio (Settings > Secrets) i opublikuj ponownie.';
       }
     }
   } catch (err) {
@@ -150,38 +153,53 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
       details: `URL: ${statusUrl}`,
     });
 
-    // Fallback probe 1: credentials: 'omit' (distinguishes CORS credentials header issue)
-    let omitSucceeded = false;
-    try {
-      const omitResp = await fetchWithTimeout(statusUrl, {
-        method: 'GET',
-        credentials: 'omit',
-        cache: 'no-store',
-      });
-      omitSucceeded = omitResp.ok;
-      checks.push({
-        id: 'cors-omit',
-        label: 'Test zapasowy (bez cookies / credentials: omit)',
-        status: omitResp.ok ? 'warn' : 'error',
-        summary: `HTTP ${omitResp.status} (${omitResp.headers.get('content-type') || 'brak typu'})`,
-        details: omitResp.ok
-          ? 'Zapytanie bez cookies przeszło, a z cookies zostało zablokowane przez CORS.'
-          : 'Zapytanie bez cookies również nie powiodło się.',
-      });
-    } catch (omitErr) {
-      checks.push({
-        id: 'cors-omit',
-        label: 'Test zapasowy (bez cookies / credentials: omit)',
-        status: 'error',
-        summary: `Błąd: ${describeFetchError(omitErr)}`,
-      });
+    // Native CapacitorHttp probe bypasses WebView CORS to reveal exact HTTP status (e.g. 404 or 302)
+    let nativeHandledDiagnosis = false;
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const nativeResp = await CapacitorHttp.get({
+          url: statusUrl,
+          connectTimeout: 8000,
+          readTimeout: 8000,
+        });
+        const serverHeader =
+          nativeResp.headers?.['server'] || nativeResp.headers?.['Server'] || '(brak)';
+        const contentType =
+          nativeResp.headers?.['content-type'] || nativeResp.headers?.['Content-Type'] || '(brak)';
+        const finalUrl = nativeResp.url || statusUrl;
+        checks.push({
+          id: 'native-http',
+          label: 'Natywny test HTTP Android (omija CORS)',
+          status: nativeResp.status === 200 ? 'warn' : 'error',
+          summary: `HTTP ${nativeResp.status} • Server: ${serverHeader} • ${contentType}`,
+          details: `Final URL: ${finalUrl}`,
+        });
+
+        if (nativeResp.status === 404) {
+          diagnosis =
+            'Backend zwrócił HTTP 404 — adres ais-pre nie jest uruchomiony ani opublikowany. Kliknij Publish/Deploy w AI Studio, aby uruchomić publiczny serwer Cloud Run, i wpisz jego adres w polu „Adres serwera backendu”. Publiczne repozytoria działają w międzyczasie bezpośrednio przez api.github.com.';
+          nativeHandledDiagnosis = true;
+        } else if (finalUrl.includes('accounts.google.com') || nativeResp.status === 401 || nativeResp.status === 403) {
+          diagnosis =
+            'Ten adres backendu wymaga logowania kontem Google (przekierowanie na accounts.google.com). Użyj publicznie udostępnionego adresu Cloud Run po kliknięciu Publish w AI Studio.';
+          nativeHandledDiagnosis = true;
+        } else if (nativeResp.status === 200) {
+          diagnosis =
+            'Serwer zwrócił HTTP 200 natywnie, ale WebView zablokował odpowiedź przez CORS (brak nagłówków Access-Control-Allow-Origin/Credentials). Zaktualizuj i opublikuj ponownie backend.';
+          nativeHandledDiagnosis = true;
+        }
+      } catch (nativeErr) {
+        checks.push({
+          id: 'native-http',
+          label: 'Natywny test HTTP Android (omija CORS)',
+          status: 'error',
+          summary: `Błąd natywny: ${describeFetchError(nativeErr)}`,
+        });
+      }
     }
 
-    if (omitSucceeded) {
-      diagnosis =
-        'Backend działa, ale blokuje zapytania z cookies (brak Access-Control-Allow-Credentials). Opublikuj ponownie najnowszą wersję aplikacji w AI Studio, aby zaktualizować serwer Shared.';
-    } else {
-      // Fallback probe 2: mode: 'no-cors' (distinguishes CORS/Google-login redirect from offline/DNS)
+    if (!nativeHandledDiagnosis) {
+      // Fallback probe: credentials: 'omit' vs no-cors
       try {
         await fetchWithTimeout(statusUrl, {
           method: 'GET',
@@ -192,12 +210,12 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
           id: 'no-cors-probe',
           label: 'Test osiągalności hosta (no-cors)',
           status: 'warn',
-          summary: 'Host odpowiada sieciowo, ale przeglądarka/WebView zablokowała odpowiedź przez CORS',
+          summary: 'Host odpowiada sieciowo, ale WebView zablokował odpowiedź (404 / 302 / brak CORS)',
           details:
-            'Najczęściej oznacza to, że Shared URL w AI Studio wymaga logowania Google (przekierowanie 302 na accounts.google.com) albo backend ma starą wersję bez nagłówków CORS dla Android APK.',
+            'Adres ais-pre zwraca HTTP 404 jeśli aplikacja nie została opublikowana przez Publish w AI Studio, lub wymaga logowania Google. W międzyczasie aplikacja korzysta z bezpośredniego trybu publicznego api.github.com.',
         });
         diagnosis =
-          'Serwer jest osiągalny w sieci, ale blokuje CORS (często przez przekierowanie na ekran logowania Google na adresie ais-pre/ais-dev). Upewnij się, że aplikacja jest opublikowana publicznie (Share / Cloud Run bez wymogu logowania) oraz że adres backendu w ustawieniach wskazuje poprawny serwer.';
+          'Backend pod tym adresem nie odpowiada prawidłowo (najczęściej HTTP 404 przed publikacją w AI Studio lub wymagane logowanie Google). Opublikuj aplikację (Publish) i wpisz publiczny adres Cloud Run w „Adres serwera backendu”.';
       } catch (noCorsErr) {
         checks.push({
           id: 'no-cors-probe',
@@ -211,7 +229,46 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
     }
   }
 
-  // Check 3: GitHub Artifacts API probe (only if backend /api/auth/status responded with JSON)
+  // Check 3: Direct public GitHub API check (works even without backend)
+  const tGh = performance.now();
+  try {
+    const ghResp = await fetchWithTimeout('https://api.github.com/rate_limit', {
+      method: 'GET',
+      headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+    });
+    const elapsedGh = Math.round(performance.now() - tGh);
+    if (ghResp.ok) {
+      const ghData = (await ghResp.json()) as {
+        resources?: { core?: { remaining?: number; limit?: number } };
+      };
+      const rem = ghData.resources?.core?.remaining ?? '?';
+      const lim = ghData.resources?.core?.limit ?? '?';
+      checks.push({
+        id: 'direct-github',
+        label: 'Bezpośrednie połączenie z api.github.com (tryb awaryjny)',
+        status: 'ok',
+        summary: `HTTP 200 (${elapsedGh} ms) • Publiczny limit: ${rem}/${lim}`,
+        details: 'Przeglądanie publicznych repozytoriów i artefaktów działa bezpośrednio z telefonu bez backendu.',
+      });
+    } else {
+      checks.push({
+        id: 'direct-github',
+        label: 'Bezpośrednie połączenie z api.github.com (tryb awaryjny)',
+        status: 'warn',
+        summary: `HTTP ${ghResp.status} (${elapsedGh} ms)`,
+      });
+    }
+  } catch (ghErr) {
+    checks.push({
+      id: 'direct-github',
+      label: 'Bezpośrednie połączenie z api.github.com (tryb awaryjny)',
+      status: 'error',
+      summary: `Błąd: ${describeFetchError(ghErr)}`,
+    });
+  }
+
+  // Check 4: GitHub Artifacts API via backend (only if backend /api/auth/status responded with JSON)
   if (statusSucceeded) {
     const repoToTest = sampleRepo?.trim() || 'tauri-apps/tauri';
     const artifactsUrl = apiUrl(`/api/github/artifacts?repos=${encodeURIComponent(repoToTest)}`);
@@ -226,7 +283,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
       if (!resp.ok) {
         checks.push({
           id: 'github-api',
-          label: `Test GitHub API (${repoToTest})`,
+          label: `Test GitHub API przez backend (${repoToTest})`,
           status: 'error',
           summary: `Błąd HTTP ${resp.status} (${elapsed} ms)`,
         });
@@ -242,7 +299,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
         if (first?.error) {
           checks.push({
             id: 'github-api',
-            label: `Test GitHub API (${repoToTest})`,
+            label: `Test GitHub API przez backend (${repoToTest})`,
             status: 'warn',
             summary: `Odpowiedź z błędem (${elapsed} ms): ${first.error}`,
             details: `Limit GitHub API: ${rateText} • Uwierzytelnione: ${String(data.authenticated)}`,
@@ -251,7 +308,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
         } else {
           checks.push({
             id: 'github-api',
-            label: `Test GitHub API (${repoToTest})`,
+            label: `Test GitHub API przez backend (${repoToTest})`,
             status: 'ok',
             summary: `OK (${elapsed} ms) • Artefakty: ${first?.totalCount ?? 0} • Limit API: ${rateText}`,
             details: `Uwierzytelnione zapytanie: ${String(data.authenticated)}`,
@@ -262,7 +319,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
       const elapsed = Math.round(performance.now() - t1);
       checks.push({
         id: 'github-api',
-        label: `Test GitHub API (${repoToTest})`,
+        label: `Test GitHub API przez backend (${repoToTest})`,
         status: 'error',
         summary: `Błąd (${elapsed} ms): ${describeFetchError(err)}`,
       });

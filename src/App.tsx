@@ -56,6 +56,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineBanner } from './components/OfflineBanner';
 import { apiUrl } from './lib/apiBase';
 import { APP_VERSION_INFO } from './lib/appVersion';
+import { fetchBatchArtifactsDirect } from './lib/directGithubClient';
 
 type ActiveSection = 'artifacts' | 'apps' | 'setup';
 type StatusFilter = 'ready' | 'latest' | 'all' | 'expired';
@@ -167,12 +168,14 @@ export default function App() {
 
     setLoadingArtifacts(true);
     setGlobalError(null);
+    const repoNames = reposList.map((r) => r.fullName);
     try {
-      const query = encodeURIComponent(reposList.map((r) => r.fullName).join(','));
+      const query = encodeURIComponent(repoNames.join(','));
       const resp = await fetch(apiUrl(`/api/github/artifacts?repos=${query}`), {
         credentials: 'include',
       });
-      if (!resp.ok) {
+      const contentType = resp.headers.get('content-type') || '';
+      if (!resp.ok || !contentType.toLowerCase().includes('application/json')) {
         throw new Error(`HTTP ${resp.status}`);
       }
       const data = (await resp.json()) as BatchArtifactsResponse;
@@ -181,7 +184,19 @@ export default function App() {
         setRateLimit(data.rateLimit);
       }
     } catch {
-      setGlobalError('Nie udało się pobrać artefaktów z GitHub API. Spróbuj odświeżyć za chwilę.');
+      // Backend unreachable (e.g. unpublished ais-pre 404 on mobile APK) — fall back directly to public api.github.com
+      try {
+        const directData = await fetchBatchArtifactsDirect(repoNames);
+        setResults(directData.results);
+        if (directData.rateLimit) {
+          setRateLimit(directData.rateLimit);
+        }
+        setGlobalError(
+          'Backend serwera jest niedostępny — działam bezpośrednio przez publiczne api.github.com (aby odblokować GITHUB_TOKEN, prywatne repo i auto-unzip, opublikuj backend i ustaw jego adres w Konfiguracji).',
+        );
+      } catch {
+        setGlobalError('Nie udało się pobrać artefaktów z GitHub API. Spróbuj odświeżyć za chwilę.');
+      }
     } finally {
       setLoadingArtifacts(false);
     }
