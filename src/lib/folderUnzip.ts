@@ -169,8 +169,7 @@ function parseFilenameFromHeaders(headers: Headers, fallbackName: string): strin
   return fallbackName.replace(/[\\/:*?"<>|]/g, '_') || 'artifact-file';
 }
 
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
+function uint8ArrayToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
   let binary = '';
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -178,6 +177,105 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
     binary += String.fromCharCode(...slice);
   }
   return btoa(binary);
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  return uint8ArrayToBase64(new Uint8Array(buffer));
+}
+
+export async function saveBytesToConfiguredTarget(params: {
+  bytes: Uint8Array;
+  filename: string;
+  contentType?: string;
+  settings: UnzipFolderSettings;
+  directoryHandle: DirHandleWithPerms | null;
+}): Promise<{ ok: true; savedLocation: string; filename: string } | { ok: false; error: string }> {
+  const { bytes, settings, directoryHandle } = params;
+  const safeName = params.filename.replace(/[\\/:*?"<>|]/g, '_').trim() || 'artifact-file';
+
+  // 1. Native Android APK (Capacitor Filesystem): save straight into Documents/<subfolder> or Documents/
+  if (isNativeCapacitorApp()) {
+    try {
+      const base64 = uint8ArrayToBase64(bytes);
+      const safeSub = !settings.flatInFolder ? sanitizeFolderName(settings.subfolderName) : '';
+      const relativePath = safeSub ? `${safeSub}/${safeName}` : safeName;
+
+      await Filesystem.writeFile({
+        path: relativePath,
+        data: base64,
+        directory: Directory.Documents,
+        recursive: true,
+      });
+
+      return {
+        ok: true,
+        filename: safeName,
+        savedLocation: `Dokumenty/${relativePath}`,
+      };
+    } catch {
+      return { ok: false, error: 'Nie udało się zapisać rozpakowanego pliku w pamięci telefonu.' };
+    }
+  }
+
+  const blobBytes = new Uint8Array(bytes.byteLength);
+  blobBytes.set(bytes);
+  const blob = new Blob([blobBytes], {
+    type: params.contentType || 'application/octet-stream',
+  });
+
+  // 2. Desktop / Chromium with chosen FileSystemDirectoryHandle
+  if (directoryHandle) {
+    try {
+      if (directoryHandle.queryPermission && directoryHandle.requestPermission) {
+        const perm = await directoryHandle.queryPermission({ mode: 'readwrite' });
+        if (perm !== 'granted') {
+          const requested = await directoryHandle.requestPermission({ mode: 'readwrite' });
+          if (requested !== 'granted') {
+            return { ok: false, error: 'Brak uprawnień do zapisu w wybranym folderze.' };
+          }
+        }
+      }
+
+      let targetDir: FileSystemDirectoryHandle = directoryHandle;
+      const safeSub = !settings.flatInFolder ? sanitizeFolderName(settings.subfolderName) : '';
+      if (safeSub) {
+        targetDir = await directoryHandle.getDirectoryHandle(safeSub, { create: true });
+      }
+
+      const fileHandle = await targetDir.getFileHandle(safeName, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+
+      const folderLabel = safeSub ? `${directoryHandle.name}/${safeSub}` : directoryHandle.name;
+      return {
+        ok: true,
+        filename: safeName,
+        savedLocation: `${folderLabel}/${safeName}`,
+      };
+    } catch {
+      return {
+        ok: false,
+        error: 'Nie udało się zapisać pliku w wybranym folderze.',
+      };
+    }
+  }
+
+  // 3. Browser object URL download
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = safeName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+
+  return {
+    ok: true,
+    filename: safeName,
+    savedLocation: 'Pobrane (domyślny folder przeglądarki)',
+  };
 }
 
 export async function downloadAndSaveToConfiguredTarget(params: {
@@ -282,6 +380,40 @@ export async function downloadAndSaveToConfiguredTarget(params: {
 export function supportsFileWebShare(): boolean {
   if (typeof navigator === 'undefined') return false;
   return typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+}
+
+export async function shareExtractedBytes(params: {
+  bytes: Uint8Array;
+  filename: string;
+  contentType?: string;
+}): Promise<{ ok: true; filename: string } | { ok: false; error: string }> {
+  if (!supportsFileWebShare()) {
+    return { ok: false, error: 'Udostępnianie plików nie jest wspierane na tym urządzeniu.' };
+  }
+
+  try {
+    const safeName = params.filename.replace(/[\\/:*?"<>|]/g, '_').trim() || 'artifact-file';
+    const blobBytes = new Uint8Array(params.bytes.byteLength);
+    blobBytes.set(params.bytes);
+    const file = new File([blobBytes], safeName, {
+      type: params.contentType || 'application/octet-stream',
+    });
+
+    if (!navigator.canShare({ files: [file] })) {
+      return { ok: false, error: 'System nie pozwala na udostępnienie tego typu pliku.' };
+    }
+
+    await navigator.share({
+      title: safeName,
+      files: [file],
+    });
+    return { ok: true, filename: safeName };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { ok: false, error: 'Anulowano udostępnianie.' };
+    }
+    return { ok: false, error: 'Nie udało się wysłać pliku do QuickShare / udostępniania.' };
+  }
 }
 
 export async function shareExtractedArtifactFile(params: {

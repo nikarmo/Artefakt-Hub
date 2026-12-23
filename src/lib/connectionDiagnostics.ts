@@ -1,6 +1,11 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { apiUrl, getApiBaseUrl, getDefaultApiBaseUrl, isNativeCapacitorApp } from './apiBase';
 import { APP_VERSION_INFO } from './appVersion';
+import {
+  getActiveDeviceClientId,
+  getDeviceAccessToken,
+  getDeviceUser,
+} from './githubDeviceAuth';
 import type { AuthStatusResponse, BatchArtifactsResponse } from '../types/github';
 
 export type DiagnosticStepStatus = 'ok' | 'warn' | 'error';
@@ -68,6 +73,9 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
   const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
   const activeBackendUrl = getApiBaseUrl() || appOrigin;
   const defaultBackendUrl = getDefaultApiBaseUrl() || '(ten sam host)';
+  const deviceUser = getDeviceUser();
+  const deviceToken = getDeviceAccessToken();
+  const deviceClientId = getActiveDeviceClientId();
 
   const checks: DiagnosticCheckItem[] = [];
   let diagnosis = 'Wszystkie testy połączenia zakończyły się pomyślnie.';
@@ -81,7 +89,129 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
     details: `Platforma: ${platform} • Origin: ${appOrigin}`,
   });
 
-  // Check 2: /api/auth/status with credentials: 'include'
+  // Check 1b: Standalone Android Device Flow state
+  if (isNative) {
+    checks.push({
+      id: 'device-flow',
+      label: 'Tryb samodzielny Android (GitHub Device Flow)',
+      status: deviceUser && deviceToken ? 'ok' : 'warn',
+      summary:
+        deviceUser && deviceToken
+          ? `Aktywny (@${deviceUser.login}) — bezpośrednie pobieranie i lokalny unzip bez backendu`
+          : deviceClientId
+            ? 'Client ID gotowy — zaloguj się kodem GitHub w sekcji powyżej (bez backendu)'
+            : 'Nieskonfigurowany — podaj publiczny Client ID OAuth i zaloguj się kodem GitHub',
+      details: `Client ID: ${deviceClientId ? `${deviceClientId.slice(0, 6)}...` : '(brak)'} • Lokalny silnik ZIP: fflate`,
+    });
+  }
+
+  // Check 2: Direct GitHub API reachability (authenticated if Device Flow is active)
+  const tGh = performance.now();
+  try {
+    const ghHeaders: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (deviceToken) {
+      ghHeaders.Authorization = `Bearer ${deviceToken}`;
+    }
+
+    let ghStatus = 0;
+    let ghData: { resources?: { core?: { remaining?: number; limit?: number } } } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      const ghNative = await CapacitorHttp.get({
+        url: 'https://api.github.com/rate_limit',
+        headers: ghHeaders,
+        connectTimeout: 8000,
+        readTimeout: 8000,
+      });
+      ghStatus = ghNative.status;
+      ghData =
+        typeof ghNative.data === 'string'
+          ? (JSON.parse(ghNative.data) as { resources?: { core?: { remaining?: number; limit?: number } } })
+          : (ghNative.data as { resources?: { core?: { remaining?: number; limit?: number } } });
+    } else {
+      const ghResp = await fetchWithTimeout('https://api.github.com/rate_limit', {
+        method: 'GET',
+        headers: ghHeaders,
+        cache: 'no-store',
+      });
+      ghStatus = ghResp.status;
+      if (ghResp.ok) {
+        ghData = (await ghResp.json()) as {
+          resources?: { core?: { remaining?: number; limit?: number } };
+        };
+      }
+    }
+
+    const elapsedGh = Math.round(performance.now() - tGh);
+    if (ghStatus >= 200 && ghStatus < 300) {
+      const rem = ghData?.resources?.core?.remaining ?? '?';
+      const lim = ghData?.resources?.core?.limit ?? '?';
+      checks.push({
+        id: 'direct-github',
+        label: deviceToken
+          ? 'Bezpośrednie połączenie z api.github.com (uwierzytelnione)'
+          : 'Bezpośrednie połączenie z api.github.com (tryb publiczny)',
+        status: 'ok',
+        summary: `HTTP ${ghStatus} (${elapsedGh} ms) • Limit API: ${rem}/${lim}`,
+        details: deviceToken
+          ? 'Prywatne repozytoria, pobieranie artefaktów i lokalne rozpakowywanie ZIP działają bezpośrednio bez backendu.'
+          : 'Przeglądanie publicznych repozytoriów działa bezpośrednio z telefonu bez backendu.',
+      });
+    } else {
+      checks.push({
+        id: 'direct-github',
+        label: 'Bezpośrednie połączenie z api.github.com',
+        status: 'warn',
+        summary: `HTTP ${ghStatus} (${elapsedGh} ms)`,
+      });
+    }
+  } catch (ghErr) {
+    checks.push({
+      id: 'direct-github',
+      label: 'Bezpośrednie połączenie z api.github.com',
+      status: 'error',
+      summary: `Błąd: ${describeFetchError(ghErr)}`,
+    });
+  }
+
+  // If Android standalone Device Flow is active, optional backend check is informational only
+  if (isNative && deviceUser && deviceToken) {
+    diagnosis = `Tryb samodzielny Android działa w 100% poprawnie (@${deviceUser.login}). Aplikacja łączy się bezpośrednio z GitHub i rozpakowuje ZIP lokalnie — żaden zewnętrzny backend nie jest potrzebny.`;
+
+    const rawLines = [
+      `=== ArtefaktHub — Raport diagnostyczny ===`,
+      `Czas: ${timestamp}`,
+      `Wersja aplikacji: ${appVersion}`,
+      `Platforma: ${platform}`,
+      `Tryb: Samodzielny Android (GitHub Device Flow — bez backendu)`,
+      `Konto: @${deviceUser.login}`,
+      `Online: ${online}`,
+      ``,
+      ...checks.map(
+        (c) =>
+          `[${c.status.toUpperCase()}] ${c.label}: ${c.summary}${c.details ? `\n  ${c.details.replace(/\n/g, '\n  ')}` : ''}`,
+      ),
+      ``,
+      `Diagnoza: ${diagnosis}`,
+    ];
+
+    return {
+      timestamp,
+      appVersion,
+      platform,
+      appOrigin,
+      online,
+      activeBackendUrl: '(nie wymagany — tryb samodzielny)',
+      defaultBackendUrl,
+      checks,
+      diagnosis,
+      rawText: rawLines.join('\n'),
+    };
+  }
+
+  // Check 3: Optional backend /api/auth/status with credentials: 'include'
   const statusUrl = apiUrl('/api/auth/status');
   const t0 = performance.now();
   let authData: AuthStatusResponse | null = null;
@@ -100,7 +230,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
       const bodyPreview = (await resp.text()).slice(0, 180).replace(/\s+/g, ' ').trim();
       checks.push({
         id: 'auth-status',
-        label: 'Endpoint backendu (/api/auth/status)',
+        label: 'Opcjonalny backend (/api/auth/status)',
         status: 'error',
         summary: `Błąd HTTP ${resp.status} (${elapsed} ms)`,
         details: `URL: ${statusUrl}\nContent-Type: ${contentType}\nOdpowiedź: ${bodyPreview || '(pusta)'}`,
@@ -214,8 +344,9 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
           details:
             'Adres ais-pre zwraca HTTP 404 jeśli aplikacja nie została opublikowana przez Publish w AI Studio, lub wymaga logowania Google. W międzyczasie aplikacja korzysta z bezpośredniego trybu publicznego api.github.com.',
         });
-        diagnosis =
-          'Backend pod tym adresem nie odpowiada prawidłowo (najczęściej HTTP 404 przed publikacją w AI Studio lub wymagane logowanie Google). Opublikuj aplikację (Publish) i wpisz publiczny adres Cloud Run w „Adres serwera backendu”.';
+        diagnosis = isNative
+          ? 'Opcjonalny backend nie jest uruchomiony — nie potrzebujesz go! Użyj „Tryb samodzielny Android (GitHub Device Flow)” powyżej, aby zalogować się bezpośrednio kodem GitHub i rozpakowywać ZIP lokalnie.'
+          : 'Backend pod tym adresem nie odpowiada prawidłowo (najczęściej HTTP 404 przed publikacją w AI Studio lub wymagane logowanie Google).';
       } catch (noCorsErr) {
         checks.push({
           id: 'no-cors-probe',
@@ -223,49 +354,11 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
           status: 'error',
           summary: `Host nieosiągalny: ${describeFetchError(noCorsErr)}`,
         });
-        diagnosis =
-          'Nie udało się nawiązać żadnego połączenia TCP/HTTPS z serwerem. Sprawdź internet w telefonie, VPN/DNS oraz poprawność adresu serwera backendu.';
+        diagnosis = isNative
+          ? 'Opcjonalny backend jest nieosiągalny, ale aplikacja Android działa bez niego — zaloguj się przez „Tryb samodzielny Android (GitHub Device Flow)” powyżej.'
+          : 'Nie udało się nawiązać żadnego połączenia TCP/HTTPS z serwerem. Sprawdź internet oraz poprawność adresu serwera backendu.';
       }
     }
-  }
-
-  // Check 3: Direct public GitHub API check (works even without backend)
-  const tGh = performance.now();
-  try {
-    const ghResp = await fetchWithTimeout('https://api.github.com/rate_limit', {
-      method: 'GET',
-      headers: { Accept: 'application/vnd.github+json' },
-      cache: 'no-store',
-    });
-    const elapsedGh = Math.round(performance.now() - tGh);
-    if (ghResp.ok) {
-      const ghData = (await ghResp.json()) as {
-        resources?: { core?: { remaining?: number; limit?: number } };
-      };
-      const rem = ghData.resources?.core?.remaining ?? '?';
-      const lim = ghData.resources?.core?.limit ?? '?';
-      checks.push({
-        id: 'direct-github',
-        label: 'Bezpośrednie połączenie z api.github.com (tryb awaryjny)',
-        status: 'ok',
-        summary: `HTTP 200 (${elapsedGh} ms) • Publiczny limit: ${rem}/${lim}`,
-        details: 'Przeglądanie publicznych repozytoriów i artefaktów działa bezpośrednio z telefonu bez backendu.',
-      });
-    } else {
-      checks.push({
-        id: 'direct-github',
-        label: 'Bezpośrednie połączenie z api.github.com (tryb awaryjny)',
-        status: 'warn',
-        summary: `HTTP ${ghResp.status} (${elapsedGh} ms)`,
-      });
-    }
-  } catch (ghErr) {
-    checks.push({
-      id: 'direct-github',
-      label: 'Bezpośrednie połączenie z api.github.com (tryb awaryjny)',
-      status: 'error',
-      summary: `Błąd: ${describeFetchError(ghErr)}`,
-    });
   }
 
   // Check 4: GitHub Artifacts API via backend (only if backend /api/auth/status responded with JSON)

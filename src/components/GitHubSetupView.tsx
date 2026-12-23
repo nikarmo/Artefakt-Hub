@@ -14,7 +14,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import type { AuthStatusResponse, RateLimitInfo } from '../types/github';
+import type { AuthStatusResponse, GitHubUser, RateLimitInfo } from '../types/github';
 import { formatExactDate } from '../lib/formatters';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
@@ -23,6 +23,7 @@ import {
   type UnzipFolderSettings,
 } from '../lib/folderUnzip';
 import { GitHubConnectButton } from './GitHubConnectButton';
+import { GitHubDeviceLoginCard } from './GitHubDeviceLoginCard';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
   getApiBaseUrl,
@@ -38,6 +39,7 @@ import { APP_VERSION_INFO } from '../lib/appVersion';
 
 interface GitHubSetupViewProps {
   authStatus: AuthStatusResponse | null;
+  deviceUser: GitHubUser | null;
   rateLimit: RateLimitInfo;
   sampleRepo?: string;
   unzipSettings: UnzipFolderSettings;
@@ -46,11 +48,14 @@ interface GitHubSetupViewProps {
   onPickDirectory: () => Promise<void>;
   onClearDirectory: () => Promise<void>;
   onConnected: () => void;
+  onDeviceConnected: (user: GitHubUser) => void;
+  onDeviceLogout: () => Promise<void>;
   onLogout: () => void;
 }
 
 export function GitHubSetupView({
   authStatus,
+  deviceUser,
   rateLimit,
   sampleRepo,
   unzipSettings,
@@ -59,6 +64,8 @@ export function GitHubSetupView({
   onPickDirectory,
   onClearDirectory,
   onConnected,
+  onDeviceConnected,
+  onDeviceLogout,
   onLogout,
 }: GitHubSetupViewProps) {
   const [copiedField, setCopiedField] = useState<
@@ -140,46 +147,56 @@ export function GitHubSetupView({
 
   return (
     <div className="max-w-3xl space-y-6">
-      {/* Connection Status */}
+      {/* Standalone Android Device Flow Login (Zero Backend Required) */}
+      <GitHubDeviceLoginCard
+        deviceUser={deviceUser}
+        onDeviceConnected={onDeviceConnected}
+        onDeviceLogout={onDeviceLogout}
+      />
+
+      {/* Connection Status Summary */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
-              Połączenie z kontem GitHub
+              Status połączenia z GitHub
             </h2>
             <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
-              Połączenie konta GitHub odblokowuje bezpośrednie pobieranie i rozpakowywanie paczek
-              jednym kliknięciem, dostęp do prywatnych repozytoriów oraz limit 5000 zapytań na
-              godzinę.
+              Połączenie konta GitHub (przez Device Flow na Androidzie albo backend na Web)
+              odblokowuje bezpośrednie pobieranie, lokalne rozpakowywanie paczek, dostęp do
+              prywatnych repozytoriów oraz limit 5000 zapytań na godzinę.
             </p>
           </div>
 
-          {authStatus?.connected ? (
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:h-9 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Rozłącz konto</span>
-            </button>
-          ) : (
-            <GitHubConnectButton
-              oauthConfigured={Boolean(authStatus?.oauthConfigured)}
-              onConnected={onConnected}
-            />
-          )}
+          {!isNativeApp &&
+            (authStatus?.connected ? (
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:h-9 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Rozłącz konto</span>
+              </button>
+            ) : (
+              <GitHubConnectButton
+                oauthConfigured={Boolean(authStatus?.oauthConfigured)}
+                onConnected={onConnected}
+              />
+            ))}
         </div>
 
         <dl className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 text-sm sm:grid-cols-3 dark:border-zinc-800/90">
           <div>
             <dt className="text-xs text-slate-500 dark:text-zinc-400">Status sesji</dt>
             <dd className="mt-1 font-medium text-slate-900 dark:text-zinc-100">
-              {authStatus?.connected
-                ? `Połączono (${authStatus.user?.login ? `@${authStatus.user.login}` : 'OAuth'})`
-                : authStatus?.serverTokenConfigured
-                  ? 'Aktywny token serwerowy'
-                  : 'Tryb publiczny (bez logowania)'}
+              {deviceUser
+                ? `Samodzielny APK (@${deviceUser.login})`
+                : authStatus?.connected
+                  ? `Połączono (${authStatus.user?.login ? `@${authStatus.user.login}` : 'OAuth'})`
+                  : authStatus?.serverTokenConfigured
+                    ? 'Aktywny token serwerowy'
+                    : 'Tryb publiczny (bez logowania)'}
             </dd>
           </div>
           <div>
@@ -191,7 +208,11 @@ export function GitHubSetupView({
                   : 'text-amber-700 dark:text-amber-400'
               }`}
             >
-              {authStatus?.canDirectDownload ? 'Aktywne' : 'Wymaga połączenia GitHub'}
+              {authStatus?.canDirectDownload
+                ? deviceUser
+                  ? 'Aktywne (lokalnie w APK)'
+                  : 'Aktywne'
+                : 'Wymaga połączenia GitHub'}
             </dd>
           </div>
           <div>

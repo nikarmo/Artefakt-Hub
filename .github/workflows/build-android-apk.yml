@@ -102,6 +102,7 @@ jobs:
       - name: Zbuduj aplikację webową (Vite)
         env:
           VITE_API_BASE_URL: ${{ vars.APP_BACKEND_URL || 'https://ais-pre-ixl5sl76qhqpmz4ygnkhmb-1028676771154.europe-west2.run.app' }}
+          VITE_GITHUB_CLIENT_ID: ${{ vars.GITHUB_CLIENT_ID || secrets.GITHUB_CLIENT_ID || '' }}
           VITE_APP_VERSION: ${{ steps.version.outputs.base_version }}
           VITE_APP_BUILD: ${{ steps.version.outputs.run_num }}
           VITE_APP_COMMIT: ${{ steps.version.outputs.short_sha }}

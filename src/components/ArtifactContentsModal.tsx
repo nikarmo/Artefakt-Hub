@@ -13,19 +13,32 @@ import type { ArtifactContentsResponse, ArtifactItem } from '../types/github';
 import { apiUrl } from '../lib/apiBase';
 import { formatBytes } from '../lib/formatters';
 import { supportsFileWebShare } from '../lib/folderUnzip';
+import { inspectArtifactContentsDirect } from '../lib/directGithubClient';
 
 interface ArtifactContentsModalProps {
   artifact: ArtifactItem | null;
+  useDirectMode: boolean;
   onClose: () => void;
   onDownloadUrl: (downloadUrl: string, fallbackFilename: string) => Promise<void>;
   onShareUrl: (downloadUrl: string, fallbackFilename: string) => Promise<void>;
+  onDownloadDirectEntry: (
+    artifact: ArtifactItem,
+    entryPath?: string,
+  ) => Promise<void>;
+  onShareDirectEntry: (
+    artifact: ArtifactItem,
+    entryPath?: string,
+  ) => Promise<void>;
 }
 
 export function ArtifactContentsModal({
   artifact,
+  useDirectMode,
   onClose,
   onDownloadUrl,
   onShareUrl,
+  onDownloadDirectEntry,
+  onShareDirectEntry,
 }: ArtifactContentsModalProps) {
   const [data, setData] = useState<ArtifactContentsResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -46,6 +59,17 @@ export function ArtifactContentsModal({
       setError(null);
       setData(null);
       try {
+        if (useDirectMode) {
+          const direct = await inspectArtifactContentsDirect(artifact);
+          if (cancelled) return;
+          if (!direct.ok) {
+            setError(direct.error);
+            return;
+          }
+          setData(direct.data);
+          return;
+        }
+
         const resp = await fetch(
           apiUrl(
             `/api/github/repos/${encodeURIComponent(artifact.owner)}/${encodeURIComponent(artifact.repo)}/artifacts/${artifact.id}/contents`,
@@ -61,7 +85,7 @@ export function ArtifactContentsModal({
         setData(json);
       } catch {
         if (!cancelled) {
-          setError('Błąd połączenia z serwerem podczas odczytu archiwum.');
+          setError('Błąd połączenia podczas odczytu archiwum ZIP.');
         }
       } finally {
         if (!cancelled) {
@@ -74,7 +98,7 @@ export function ArtifactContentsModal({
     return () => {
       cancelled = true;
     };
-  }, [artifact]);
+  }, [artifact, useDirectMode]);
 
   useEffect(() => {
     if (!artifact) return;
@@ -89,19 +113,37 @@ export function ArtifactContentsModal({
 
   const rawZipHref = apiUrl(artifact.directDownloadPath);
 
-  const handleTriggerDownload = async (key: string, url: string, fileName: string) => {
+  const handleTriggerDownload = async (
+    key: string,
+    url: string,
+    fileName: string,
+    entryPath?: string,
+  ) => {
     setBusyPath(key);
     try {
-      await onDownloadUrl(url, fileName);
+      if (useDirectMode) {
+        await onDownloadDirectEntry(artifact, entryPath);
+      } else {
+        await onDownloadUrl(url, fileName);
+      }
     } finally {
       setBusyPath(null);
     }
   };
 
-  const handleTriggerShare = async (key: string, url: string, fileName: string) => {
+  const handleTriggerShare = async (
+    key: string,
+    url: string,
+    fileName: string,
+    entryPath?: string,
+  ) => {
     setBusyPath(`share:${key}`);
     try {
-      await onShareUrl(url, fileName);
+      if (useDirectMode) {
+        await onShareDirectEntry(artifact, entryPath);
+      } else {
+        await onShareUrl(url, fileName);
+      }
     } finally {
       setBusyPath(null);
     }
@@ -226,7 +268,12 @@ export function ArtifactContentsModal({
                             type="button"
                             disabled={Boolean(busyPath)}
                             onClick={() =>
-                              void handleTriggerShare(entry.path, singleFileHref, entry.fileName)
+                              void handleTriggerShare(
+                                entry.path,
+                                singleFileHref,
+                                entry.fileName,
+                                entry.path,
+                              )
                             }
                             className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
                             title="Wyślij przez QuickShare / Udostępnij"
@@ -243,7 +290,12 @@ export function ArtifactContentsModal({
                           type="button"
                           disabled={Boolean(busyPath)}
                           onClick={() =>
-                            void handleTriggerDownload(entry.path, singleFileHref, entry.fileName)
+                            void handleTriggerDownload(
+                              entry.path,
+                              singleFileHref,
+                              entry.fileName,
+                              entry.path,
+                            )
                           }
                           className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50 sm:min-h-0 sm:h-8 ${
                             entry.isInstaller

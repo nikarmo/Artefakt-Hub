@@ -20,6 +20,7 @@ import type {
   ArtifactPlatform,
   AuthStatusResponse,
   BatchArtifactsResponse,
+  GitHubUser,
   RateLimitInfo,
   RepoArtifactsResult,
   TrackedRepo,
@@ -42,8 +43,10 @@ import {
   loadDirectoryHandle,
   loadUnzipSettings,
   pickLocalUnzipDirectory,
+  saveBytesToConfiguredTarget,
   saveUnzipSettings,
   shareExtractedArtifactFile,
+  shareExtractedBytes,
   type UnzipFolderSettings,
 } from './lib/folderUnzip';
 import { AddRepoModal } from './components/AddRepoModal';
@@ -54,9 +57,18 @@ import { GitHubConnectButton } from './components/GitHubConnectButton';
 import { GitHubSetupView } from './components/GitHubSetupView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineBanner } from './components/OfflineBanner';
-import { apiUrl } from './lib/apiBase';
+import { apiUrl, isNativeCapacitorApp } from './lib/apiBase';
 import { APP_VERSION_INFO } from './lib/appVersion';
-import { fetchBatchArtifactsDirect } from './lib/directGithubClient';
+import {
+  extractArtifactFileDirect,
+  fetchBatchArtifactsDirect,
+} from './lib/directGithubClient';
+import {
+  clearDeviceSession,
+  isDeviceSessionActive,
+  restoreDeviceSession,
+} from './lib/githubDeviceAuth';
+import { clearLocalZipCache } from './lib/localZipService';
 
 type ActiveSection = 'artifacts' | 'apps' | 'setup';
 type StatusFilter = 'ready' | 'latest' | 'all' | 'expired';
@@ -77,6 +89,8 @@ export default function App() {
 
   const [trackedRepos, setTrackedRepos] = useState<TrackedRepo[]>(() => loadTrackedRepos());
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [deviceUser, setDeviceUser] = useState<GitHubUser | null>(null);
+  const [deviceSessionChecked, setDeviceSessionChecked] = useState<boolean>(() => !isNativeCapacitorApp());
   const [results, setResults] = useState<RepoArtifactsResult[]>([]);
   const [rateLimit, setRateLimit] = useState<RateLimitInfo>({
     remaining: null,
@@ -147,68 +161,126 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
 
+  const effectiveAuthStatus = useMemo<AuthStatusResponse | null>(() => {
+    if (deviceUser) {
+      return {
+        connected: true,
+        oauthConfigured: true,
+        serverTokenConfigured: false,
+        canDirectDownload: true,
+        user: deviceUser,
+        callbackUrl: '',
+      };
+    }
+    return authStatus;
+  }, [deviceUser, authStatus]);
+
+  const useDirectMode = Boolean(deviceUser) || isNativeCapacitorApp();
+
   const fetchAuthStatus = useCallback(async () => {
     try {
       const resp = await fetch(apiUrl('/api/auth/status'), { credentials: 'include' });
-      if (resp.ok) {
+      const contentType = resp.headers.get('content-type') || '';
+      if (resp.ok && contentType.toLowerCase().includes('application/json')) {
         const data = (await resp.json()) as AuthStatusResponse;
         setAuthStatus(data);
       }
     } catch {
-      // Non-fatal on initial load
+      // Non-fatal on initial load (native APK runs standalone without backend)
     }
   }, []);
 
-  const fetchAllArtifacts = useCallback(async (reposList: TrackedRepo[]) => {
-    if (reposList.length === 0) {
-      setResults([]);
+  const fetchAllArtifacts = useCallback(
+    async (reposList: TrackedRepo[]) => {
+      if (reposList.length === 0) {
+        setResults([]);
+        setGlobalError(null);
+        return;
+      }
+
+      setLoadingArtifacts(true);
       setGlobalError(null);
-      return;
-    }
+      const repoNames = reposList.map((r) => r.fullName);
 
-    setLoadingArtifacts(true);
-    setGlobalError(null);
-    const repoNames = reposList.map((r) => r.fullName);
-    try {
-      const query = encodeURIComponent(repoNames.join(','));
-      const resp = await fetch(apiUrl(`/api/github/artifacts?repos=${query}`), {
-        credentials: 'include',
-      });
-      const contentType = resp.headers.get('content-type') || '';
-      if (!resp.ok || !contentType.toLowerCase().includes('application/json')) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
-      const data = (await resp.json()) as BatchArtifactsResponse;
-      setResults(data.results);
-      if (data.rateLimit) {
-        setRateLimit(data.rateLimit);
-      }
-    } catch {
-      // Backend unreachable (e.g. unpublished ais-pre 404 on mobile APK) — fall back directly to public api.github.com
-      try {
-        const directData = await fetchBatchArtifactsDirect(repoNames);
-        setResults(directData.results);
-        if (directData.rateLimit) {
-          setRateLimit(directData.rateLimit);
+      // In native standalone mode (with Device Flow signed in) or direct-first APK, call GitHub directly
+      if (isDeviceSessionActive() || (isNativeCapacitorApp() && !authStatus?.canDirectDownload)) {
+        try {
+          const directData = await fetchBatchArtifactsDirect(repoNames);
+          setResults(directData.results);
+          if (directData.rateLimit) {
+            setRateLimit(directData.rateLimit);
+          }
+          setLoadingArtifacts(false);
+          return;
+        } catch {
+          // Fall through to backend attempt if direct failed
         }
-        setGlobalError(
-          'Backend serwera jest niedostępny — działam bezpośrednio przez publiczne api.github.com (aby odblokować GITHUB_TOKEN, prywatne repo i auto-unzip, opublikuj backend i ustaw jego adres w Konfiguracji).',
-        );
-      } catch {
-        setGlobalError('Nie udało się pobrać artefaktów z GitHub API. Spróbuj odświeżyć za chwilę.');
       }
-    } finally {
-      setLoadingArtifacts(false);
-    }
+
+      try {
+        const query = encodeURIComponent(repoNames.join(','));
+        const resp = await fetch(apiUrl(`/api/github/artifacts?repos=${query}`), {
+          credentials: 'include',
+        });
+        const contentType = resp.headers.get('content-type') || '';
+        if (!resp.ok || !contentType.toLowerCase().includes('application/json')) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const data = (await resp.json()) as BatchArtifactsResponse;
+        setResults(data.results);
+        if (data.rateLimit) {
+          setRateLimit(data.rateLimit);
+        }
+      } catch {
+        try {
+          const directData = await fetchBatchArtifactsDirect(repoNames);
+          setResults(directData.results);
+          if (directData.rateLimit) {
+            setRateLimit(directData.rateLimit);
+          }
+          if (!isNativeCapacitorApp()) {
+            setGlobalError(
+              'Backend serwera jest niedostępny — działam bezpośrednio przez publiczne api.github.com.',
+            );
+          }
+        } catch {
+          setGlobalError('Nie udało się pobrać artefaktów z GitHub API. Spróbuj odświeżyć za chwilę.');
+        }
+      } finally {
+        setLoadingArtifacts(false);
+      }
+    },
+    [authStatus?.canDirectDownload],
+  );
+
+  // Restore native Android Device Flow session on startup before initial artifact fetch
+  useEffect(() => {
+    let active = true;
+    void restoreDeviceSession().then((restoredUser) => {
+      if (!active) return;
+      if (restoredUser) {
+        setDeviceUser(restoredUser);
+      }
+      setDeviceSessionChecked(true);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
-    void fetchAuthStatus();
-  }, [fetchAuthStatus]);
+    if (!isNativeCapacitorApp()) {
+      void fetchAuthStatus();
+    } else if (deviceSessionChecked && !deviceUser) {
+      // Optional backend check only if standalone Device Flow is not signed in
+      void fetchAuthStatus();
+    }
+  }, [fetchAuthStatus, deviceSessionChecked, deviceUser]);
 
   useEffect(() => {
+    if (!deviceSessionChecked) return;
     void fetchAllArtifacts(trackedRepos);
-  }, [trackedRepos, fetchAllArtifacts]);
+  }, [trackedRepos, fetchAllArtifacts, deviceSessionChecked, deviceUser]);
 
   const handleOAuthConnected = useCallback(async () => {
     await fetchAuthStatus();
@@ -216,7 +288,28 @@ export default function App() {
     void fetchAllArtifacts(trackedRepos);
   }, [fetchAuthStatus, fetchAllArtifacts, trackedRepos, showToast]);
 
+  const handleDeviceConnected = useCallback(
+    (user: GitHubUser) => {
+      setDeviceUser(user);
+      setGlobalError(null);
+      showToast(`Połączono bezpośrednio jako @${user.login} (bez backendu).`);
+      void fetchAllArtifacts(trackedRepos);
+    },
+    [fetchAllArtifacts, trackedRepos, showToast],
+  );
+
+  const handleDeviceLogout = useCallback(async () => {
+    await clearDeviceSession();
+    clearLocalZipCache();
+    setDeviceUser(null);
+    showToast('Rozłączono konto GitHub na tym urządzeniu.');
+  }, [showToast]);
+
   const handleLogout = async () => {
+    if (deviceUser) {
+      await handleDeviceLogout();
+      return;
+    }
     try {
       await fetch(apiUrl('/api/auth/logout'), {
         method: 'POST',
@@ -266,13 +359,97 @@ export default function App() {
     [unzipSettings, directoryHandle, showToast],
   );
 
+  const handleDownloadDirectEntry = useCallback(
+    async (artifact: ArtifactItem, entryPath?: string) => {
+      showToast(
+        entryPath
+          ? 'Pobieranie i rozpakowywanie wybranego pliku...'
+          : 'Pobieranie archiwum bezpośrednio z GitHub...',
+      );
+      const extracted = await extractArtifactFileDirect(artifact, {
+        autoUnzip: false,
+        entryPath,
+      });
+      if (!extracted.ok) {
+        showToast(extracted.error);
+        return;
+      }
+      const saved = await saveBytesToConfiguredTarget({
+        bytes: extracted.bytes,
+        filename: extracted.filename,
+        contentType: extracted.contentType,
+        settings: unzipSettings,
+        directoryHandle,
+      });
+      if (!saved.ok) {
+        showToast(saved.error);
+        return;
+      }
+      showToast(`Zapisano: ${saved.savedLocation}`);
+    },
+    [unzipSettings, directoryHandle, showToast],
+  );
+
+  const handleShareDirectEntry = useCallback(
+    async (artifact: ArtifactItem, entryPath?: string) => {
+      showToast('Przygotowywanie pliku do udostępnienia...');
+      const extracted = await extractArtifactFileDirect(artifact, {
+        autoUnzip: !entryPath && unzipSettings.autoUnzip,
+        entryPath,
+      });
+      if (!extracted.ok) {
+        showToast(extracted.error);
+        return;
+      }
+      const shared = await shareExtractedBytes({
+        bytes: extracted.bytes,
+        filename: extracted.filename,
+        contentType: extracted.contentType,
+      });
+      if (!shared.ok) {
+        showToast(shared.error);
+        return;
+      }
+      showToast(`Udostępniono: ${shared.filename}`);
+    },
+    [unzipSettings.autoUnzip, showToast],
+  );
+
   const handleDownloadArtifact = useCallback(
     async (artifact: ArtifactItem) => {
+      if (isDeviceSessionActive()) {
+        showToast(
+          unzipSettings.autoUnzip
+            ? 'Pobieranie i lokalne rozpakowywanie z GitHub...'
+            : 'Pobieranie paczki ZIP z GitHub...',
+        );
+        const extracted = await extractArtifactFileDirect(artifact, {
+          autoUnzip: unzipSettings.autoUnzip,
+        });
+        if (!extracted.ok) {
+          showToast(extracted.error);
+          return;
+        }
+        const saved = await saveBytesToConfiguredTarget({
+          bytes: extracted.bytes,
+          filename: extracted.filename,
+          contentType: extracted.contentType,
+          settings: unzipSettings,
+          directoryHandle,
+        });
+        if (!saved.ok) {
+          showToast(saved.error);
+          return;
+        }
+        showToast(`Zapisano: ${saved.savedLocation}`);
+        return;
+      }
+
       const base = apiUrl(artifact.directDownloadPath);
       const url = unzipSettings.autoUnzip ? `${base}?unzip=1` : base;
       await handleDownloadUrl(url, `${artifact.name}.zip`);
     },
-    [unzipSettings.autoUnzip, handleDownloadUrl],
+    [unzipSettings, directoryHandle, handleDownloadUrl, showToast],
   );
 
   const handleShareUrl = useCallback(
@@ -292,11 +469,15 @@ export default function App() {
 
   const handleShareArtifact = useCallback(
     async (artifact: ArtifactItem) => {
+      if (isDeviceSessionActive()) {
+        await handleShareDirectEntry(artifact);
+        return;
+      }
       const base = apiUrl(artifact.directDownloadPath);
       const url = unzipSettings.autoUnzip ? `${base}?unzip=1` : base;
       await handleShareUrl(url, `${artifact.name}.zip`);
     },
-    [unzipSettings.autoUnzip, handleShareUrl],
+    [unzipSettings.autoUnzip, handleShareDirectEntry, handleShareUrl],
   );
 
   const handleAddRepos = (newRepos: TrackedRepo[]) => {
@@ -427,7 +608,7 @@ export default function App() {
     return list;
   }, [allArtifacts, selectedRepoFilter, statusFilter, platformFilter, searchQuery, sortMode]);
 
-  const canDirectDownload = Boolean(authStatus?.canDirectDownload);
+  const canDirectDownload = Boolean(effectiveAuthStatus?.canDirectDownload);
 
   const breadcrumbSection =
     activeSection === 'setup'
@@ -598,27 +779,28 @@ export default function App() {
 
       {/* GitHub Account Footer */}
       <div className="shrink-0 border-t border-slate-200 p-3 dark:border-zinc-800/90">
-        {authStatus?.connected && authStatus.user ? (
+        {effectiveAuthStatus?.connected && effectiveAuthStatus.user ? (
           <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-zinc-800 dark:bg-black">
             <div className="flex min-w-0 items-center gap-2.5">
-              {authStatus.user.avatar_url && isSafeHttpsUrl(authStatus.user.avatar_url) ? (
+              {effectiveAuthStatus.user.avatar_url &&
+              isSafeHttpsUrl(effectiveAuthStatus.user.avatar_url) ? (
                 <img
-                  src={authStatus.user.avatar_url}
-                  alt={authStatus.user.login}
+                  src={effectiveAuthStatus.user.avatar_url}
+                  alt={effectiveAuthStatus.user.login}
                   referrerPolicy="no-referrer"
                   className="h-7 w-7 shrink-0 rounded-full border border-slate-200 object-cover dark:border-zinc-800"
                 />
               ) : (
                 <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700 dark:bg-zinc-900 dark:text-zinc-200">
-                  {authStatus.user.login.slice(0, 1).toUpperCase()}
+                  {effectiveAuthStatus.user.login.slice(0, 1).toUpperCase()}
                 </div>
               )}
               <div className="min-w-0">
                 <div className="truncate text-xs font-medium text-slate-900 dark:text-zinc-100">
-                  {authStatus.user.name || authStatus.user.login}
+                  {effectiveAuthStatus.user.name || effectiveAuthStatus.user.login}
                 </div>
                 <div className="truncate font-mono text-[11px] text-slate-500 dark:text-zinc-400">
-                  @{authStatus.user.login}
+                  @{effectiveAuthStatus.user.login}
                 </div>
               </div>
             </div>
@@ -635,16 +817,20 @@ export default function App() {
         ) : (
           <GitHubConnectButton
             variant="sidebar"
-            oauthConfigured={Boolean(authStatus?.oauthConfigured)}
+            oauthConfigured={
+              isNativeCapacitorApp() ? false : Boolean(effectiveAuthStatus?.oauthConfigured)
+            }
             onConnected={() => void handleOAuthConnected()}
             onOpenSetup={() => {
               setActiveSection('setup');
               setMobileMenuOpen(false);
             }}
             label={
-              authStatus?.serverTokenConfigured
-                ? 'Połącz własne konto GitHub'
-                : 'Połącz z GitHub'
+              isNativeCapacitorApp()
+                ? 'Zaloguj kodem GitHub'
+                : effectiveAuthStatus?.serverTokenConfigured
+                  ? 'Połącz własne konto GitHub'
+                  : 'Połącz z GitHub'
             }
           />
         )}
@@ -787,7 +973,8 @@ export default function App() {
 
           {activeSection === 'setup' ? (
             <GitHubSetupView
-              authStatus={authStatus}
+              authStatus={effectiveAuthStatus}
+              deviceUser={deviceUser}
               rateLimit={rateLimit}
               sampleRepo={trackedRepos[0]?.fullName}
               unzipSettings={unzipSettings}
@@ -796,6 +983,8 @@ export default function App() {
               onPickDirectory={handlePickDirectory}
               onClearDirectory={handleClearDirectory}
               onConnected={() => void handleOAuthConnected()}
+              onDeviceConnected={handleDeviceConnected}
+              onDeviceLogout={handleDeviceLogout}
               onLogout={() => void handleLogout()}
             />
           ) : (
@@ -1137,15 +1326,19 @@ export default function App() {
         trackedRepos={trackedRepos}
         onAddRepos={handleAddRepos}
         canLoadOwnRepos={canDirectDownload}
-        connectedLogin={authStatus?.user?.login ?? null}
+        connectedLogin={effectiveAuthStatus?.user?.login ?? null}
+        useDirectMode={useDirectMode}
       />
 
       {/* ZIP Contents Inspector Modal */}
       <ArtifactContentsModal
         artifact={inspectingArtifact}
+        useDirectMode={Boolean(deviceUser)}
         onClose={() => setInspectingArtifact(null)}
         onDownloadUrl={handleDownloadUrl}
         onShareUrl={handleShareUrl}
+        onDownloadDirectEntry={handleDownloadDirectEntry}
+        onShareDirectEntry={handleShareDirectEntry}
       />
 
       {/* Subtle Toast Notification */}
