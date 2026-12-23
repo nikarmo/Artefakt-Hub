@@ -49,7 +49,7 @@ export function GitHubSetupView({
   onConnected,
   onLogout,
 }: GitHubSetupViewProps) {
-  const [copiedField, setCopiedField] = useState<'homepage' | 'callback' | null>(null);
+  const [copiedField, setCopiedField] = useState<'homepage' | 'callback' | 'tokenName' | null>(null);
   const [backendUrlInput, setBackendUrlInput] = useState<string>(() => loadCustomApiBaseUrl());
   const [backendUrlMsg, setBackendUrlMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
@@ -85,7 +85,7 @@ export function GitHubSetupView({
       ? `${window.location.origin}/auth/callback`
       : authStatus?.callbackUrl || '';
 
-  const handleCopy = async (field: 'homepage' | 'callback', value: string) => {
+  const handleCopy = async (field: 'homepage' | 'callback' | 'tokenName', value: string) => {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedField(field);
@@ -484,10 +484,155 @@ export function GitHubSetupView({
         </div>
       </section>
 
+      {/* GITHUB_TOKEN Quick Setup Guide */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+              Szybka konfiguracja: serwerowy GITHUB_TOKEN
+            </h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
+              Najprostszy sposób, szczególnie jeśli korzystasz z aplikacji mobilnej Android APK —
+              wystarczy jeden token w Secrets, bez zakładania GitHub OAuth App ani logowania się na
+              telefonie.
+            </p>
+          </div>
+          {authStatus?.serverTokenConfigured && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              <Check className="h-3.5 w-3.5" />
+              <span>Token aktywny</span>
+            </span>
+          )}
+        </div>
+
+        <ol className="mt-5 space-y-4 text-sm text-slate-700 dark:text-zinc-300">
+          <li className="flex gap-3">
+            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
+              01.
+            </span>
+            <div className="space-y-1.5">
+              <p>
+                Wygeneruj nowy{' '}
+                <strong className="font-medium text-slate-900 dark:text-zinc-100">
+                  Fine-grained personal access token
+                </strong>{' '}
+                w ustawieniach GitHub:
+              </p>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <a
+                  href="https://github.com/settings/personal-access-tokens/new"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  <span>Nowy Fine-grained token (zalecane)</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <a
+                  href="https://github.com/settings/tokens/new"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:underline dark:text-zinc-400"
+                >
+                  <span>lub Classic token</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            </div>
+          </li>
+
+          <li className="flex gap-3">
+            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
+              02.
+            </span>
+            <div className="space-y-1.5">
+              <p>
+                Ustaw dostęp i minimalne uprawnienia{' '}
+                <strong className="font-medium text-slate-900 dark:text-zinc-100">
+                  tylko do odczytu
+                </strong>
+                :
+              </p>
+              <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600 dark:border-zinc-800 dark:bg-black dark:text-zinc-300">
+                <div>
+                  <span className="font-medium text-slate-900 dark:text-zinc-100">
+                    Repository access:
+                  </span>{' '}
+                  All repositories (lub wybrane repozytoria z artefaktami)
+                </div>
+                <div>
+                  <span className="font-medium text-slate-900 dark:text-zinc-100">
+                    Repository permissions → Actions:
+                  </span>{' '}
+                  <code className="font-mono">Read-only</code>
+                </div>
+                <div>
+                  <span className="font-medium text-slate-900 dark:text-zinc-100">
+                    Repository permissions → Metadata:
+                  </span>{' '}
+                  <code className="font-mono">Read-only</code> (zaznacza się automatycznie)
+                </div>
+                <div className="pt-1 text-slate-500 dark:text-zinc-400">
+                  Dla Classic tokena wystarczy zaznaczyć zakres{' '}
+                  <code className="font-mono">repo</code> (dla prywatnych i publicznych repo).
+                </div>
+              </div>
+            </div>
+          </li>
+
+          <li className="flex gap-3">
+            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
+              03.
+            </span>
+            <div className="min-w-0 flex-1 space-y-2">
+              <p>
+                Kliknij{' '}
+                <strong className="font-medium text-slate-900 dark:text-zinc-100">
+                  Generate token
+                </strong>
+                , skopiuj wynik (<code className="font-mono text-xs">github_pat_...</code> lub{' '}
+                <code className="font-mono text-xs">ghp_...</code>) i dodaj go w AI Studio w{' '}
+                <strong className="font-medium text-slate-900 dark:text-zinc-100">
+                  Settings &gt; Secrets
+                </strong>{' '}
+                pod nazwą:
+              </p>
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-zinc-800 dark:bg-black">
+                <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-800 dark:text-zinc-200">
+                  GITHUB_TOKEN
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy('tokenName', 'GITHUB_TOKEN')}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                >
+                  {copiedField === 'tokenName' ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                      <span>Skopiowano</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      <span>Kopiuj nazwę</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                Po zapisaniu sekretu (i opublikowaniu wersji Shared dla aplikacji Android APK)
+                bezpośrednie pobieranie, auto-unzip oraz dostęp do prywatnych repozytoriów włączą się
+                automatycznie.
+              </p>
+            </div>
+          </li>
+        </ol>
+      </section>
+
       {/* OAuth Setup Guide */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
         <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
-          Konfiguracja GitHub OAuth App
+          Konfiguracja GitHub OAuth App (opcjonalnie)
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
           Aby włączyć logowanie GitHub OAuth w tej aplikacji, utwórz OAuth App w ustawieniach
