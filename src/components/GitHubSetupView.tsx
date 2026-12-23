@@ -34,6 +34,7 @@ import {
   runConnectionDiagnostics,
   type ConnectionDiagnosticReport,
 } from '../lib/connectionDiagnostics';
+import { APP_VERSION_INFO } from '../lib/appVersion';
 
 interface GitHubSetupViewProps {
   authStatus: AuthStatusResponse | null;
@@ -470,14 +471,12 @@ export function GitHubSetupView({
             {isNativeApp ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                 <Smartphone className="h-4 w-4" />
-                <span>
-                  Aplikacja Android{import.meta.env.VITE_APP_VERSION ? ` v${import.meta.env.VITE_APP_VERSION}` : ''}
-                </span>
+                <span>Android APK · {APP_VERSION_INFO.shortLabel}</span>
               </span>
             ) : isInstalled ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                 <Smartphone className="h-4 w-4" />
-                <span>Zainstalowano na urządzeniu (PWA)</span>
+                <span>PWA · {APP_VERSION_INFO.shortLabel}</span>
               </span>
             ) : (
               <PWAInstallButton variant="full" />
@@ -485,21 +484,33 @@ export function GitHubSetupView({
           </div>
         </div>
 
-        <dl className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 text-sm sm:grid-cols-2 dark:border-zinc-800/90">
+        <dl className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 text-sm sm:grid-cols-3 dark:border-zinc-800/90">
+          <div>
+            <dt className="text-xs text-slate-500 dark:text-zinc-400">Zainstalowana wersja</dt>
+            <dd className="mt-1 font-mono text-xs font-medium text-slate-900 tabular-nums dark:text-zinc-100">
+              {APP_VERSION_INFO.fullLabel}
+            </dd>
+            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+              {APP_VERSION_INFO.buildDate
+                ? `Build: ${formatExactDate(APP_VERSION_INFO.buildDate)}`
+                : 'Wersjonowanie SemVer z package.json + numer builda CI.'}
+            </p>
+          </div>
           <div>
             <dt className="text-xs text-slate-500 dark:text-zinc-400">Workflow GitHub Actions</dt>
             <dd className="mt-1 font-mono text-xs font-medium text-slate-900 dark:text-zinc-100">
               .github/workflows/build-android-apk.yml
             </dd>
             <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-              Uruchamia się przy każdym pushu do <code className="font-mono">main</code>, tagu{' '}
-              <code className="font-mono">v*</code> lub ręcznie w zakładce Actions.
+              Pobiera wersję z tagu <code className="font-mono">v*</code> lub{' '}
+              <code className="font-mono">package.json</code> i automatycznie podbija{' '}
+              <code className="font-mono">versionCode</code>.
             </p>
           </div>
           <div>
             <dt className="text-xs text-slate-500 dark:text-zinc-400">Gotowy artefakt Android</dt>
             <dd className="mt-1 font-mono text-xs font-medium text-slate-900 dark:text-zinc-100">
-              ArtefaktHub-android-apk-b&lt;nr&gt;
+              ArtefaktHub-android-v{APP_VERSION_INFO.version}-b&lt;nr&gt;
             </dd>
             <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
               ID pakietu: <code className="font-mono">app.artefakthub.android</code>. Po wypchnięciu

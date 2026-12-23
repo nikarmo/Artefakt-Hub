@@ -1,4 +1,5 @@
 import { apiUrl, getApiBaseUrl, getDefaultApiBaseUrl, isNativeCapacitorApp } from './apiBase';
+import { APP_VERSION_INFO } from './appVersion';
 import type { AuthStatusResponse, BatchArtifactsResponse } from '../types/github';
 
 export type DiagnosticStepStatus = 'ok' | 'warn' | 'error';
@@ -50,7 +51,7 @@ function describeFetchError(err: unknown): string {
 
 export async function runConnectionDiagnostics(sampleRepo?: string): Promise<ConnectionDiagnosticReport> {
   const timestamp = new Date().toISOString();
-  const appVersion = (import.meta.env.VITE_APP_VERSION || 'web').trim();
+  const appVersion = APP_VERSION_INFO.fullLabel;
   const isNative = isNativeCapacitorApp();
   const isStandalone =
     typeof window !== 'undefined' &&

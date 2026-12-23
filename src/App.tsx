@@ -55,6 +55,7 @@ import { GitHubSetupView } from './components/GitHubSetupView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineBanner } from './components/OfflineBanner';
 import { apiUrl } from './lib/apiBase';
+import { APP_VERSION_INFO } from './lib/appVersion';
 
 type ActiveSection = 'artifacts' | 'apps' | 'setup';
 type StatusFilter = 'ready' | 'latest' | 'all' | 'expired';
@@ -433,9 +434,15 @@ export default function App() {
             setSelectedRepoFilter(null);
             setMobileMenuOpen(false);
           }}
-          className="font-display text-base font-bold tracking-tight whitespace-nowrap text-slate-900 dark:text-zinc-100"
+          className="flex items-baseline gap-2 whitespace-nowrap text-left"
+          title={`ArtefaktHub ${APP_VERSION_INFO.fullLabel}`}
         >
-          ArtefaktHub
+          <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-zinc-100">
+            ArtefaktHub
+          </span>
+          <span className="font-mono text-[11px] font-normal text-slate-400 tabular-nums dark:text-zinc-500">
+            {APP_VERSION_INFO.shortLabel}
+          </span>
         </button>
         <button
           type="button"

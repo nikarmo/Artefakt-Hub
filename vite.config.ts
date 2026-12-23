@@ -5,8 +5,30 @@ import fs from 'fs';
 import path from 'path';
 import { defineConfig } from 'vite';
 
+function readPackageVersion(): string {
+  try {
+    const pkgPath = path.resolve(__dirname, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
+    return pkg.version?.trim() || '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}
+
 export default defineConfig(() => {
+  const appVersion = (process.env.VITE_APP_VERSION || readPackageVersion()).trim();
+  const appBuild = (process.env.VITE_APP_BUILD || process.env.GITHUB_RUN_NUMBER || 'dev').trim();
+  const rawCommit = (process.env.VITE_APP_COMMIT || process.env.GITHUB_SHA || '').trim();
+  const appCommit = rawCommit ? rawCommit.slice(0, 7) : 'local';
+  const appBuildDate = (process.env.VITE_APP_BUILD_DATE || new Date().toISOString()).trim();
+
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+      __APP_BUILD__: JSON.stringify(appBuild),
+      __APP_COMMIT__: JSON.stringify(appCommit),
+      __APP_BUILD_DATE__: JSON.stringify(appBuildDate),
+    },
     plugins: [
       react(),
       tailwindcss(),
