@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import {
   AlertTriangle,
   FolderGit2,
@@ -90,7 +91,7 @@ export default function App() {
   const [platformFilter, setPlatformFilter] = useState<'all' | ArtifactPlatform>('all');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
 
-  // Sync OLED dark mode class on <html> and <meta name="theme-color">
+  // Sync OLED dark mode class on <html>, <meta name="theme-color">, and Capacitor SystemBars
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
@@ -101,6 +102,12 @@ export default function App() {
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', theme === 'dark' ? '#000000' : '#ffffff');
+    }
+    if (Capacitor.isNativePlatform()) {
+      void SystemBars.show().catch(() => {});
+      void SystemBars.setStyle({
+        style: theme === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+      }).catch(() => {});
     }
     saveTheme(theme);
   }, [theme]);
@@ -642,7 +649,7 @@ export default function App() {
             className="fixed inset-0 bg-black/75 backdrop-blur-[1px]"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 h-full w-72 max-w-[85vw] border-r border-slate-200 bg-white dark:border-zinc-800/90 dark:bg-zinc-950">
+          <aside className="relative z-10 h-full w-72 max-w-[85vw] border-r border-slate-200 bg-white pt-[env(safe-area-inset-top)] dark:border-zinc-800/90 dark:bg-zinc-950">
             {sidebarContent}
           </aside>
         </div>
@@ -653,7 +660,7 @@ export default function App() {
         <OfflineBanner />
 
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 flex h-12 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-3.5 backdrop-blur-xs sm:px-6 lg:h-14 lg:gap-6 dark:border-zinc-800/90 dark:bg-black/95">
+        <header className="sticky top-0 z-30 flex min-h-12 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-3.5 pt-[env(safe-area-inset-top)] backdrop-blur-xs sm:px-6 lg:min-h-14 lg:gap-6 dark:border-zinc-800/90 dark:bg-black/95">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
@@ -760,6 +767,7 @@ export default function App() {
             <GitHubSetupView
               authStatus={authStatus}
               rateLimit={rateLimit}
+              sampleRepo={trackedRepos[0]?.fullName}
               unzipSettings={unzipSettings}
               directoryName={directoryHandle?.name ?? null}
               onUpdateUnzipSettings={setUnzipSettings}
@@ -812,19 +820,28 @@ export default function App() {
               {globalError && (
                 <div
                   role="alert"
-                  className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-zinc-950 dark:text-red-400"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-zinc-950 dark:text-red-400"
                 >
                   <span className="flex items-center gap-2">
                     <AlertTriangle className="h-4 w-4 shrink-0" />
                     <span>{globalError}</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => void fetchAllArtifacts(trackedRepos)}
-                    className="shrink-0 text-xs font-medium underline"
-                  >
-                    Spróbuj ponownie
-                  </button>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('setup')}
+                      className="text-xs font-medium underline"
+                    >
+                      Diagnostyka połączenia
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void fetchAllArtifacts(trackedRepos)}
+                      className="text-xs font-medium underline"
+                    >
+                      Spróbuj ponownie
+                    </button>
+                  </div>
                 </div>
               )}
 

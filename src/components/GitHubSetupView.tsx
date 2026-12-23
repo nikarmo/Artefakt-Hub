@@ -1,13 +1,18 @@
 import { useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   ExternalLink,
   FolderCheck,
   FolderOpen,
+  Loader2,
   LogOut,
   Smartphone,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import type { AuthStatusResponse, RateLimitInfo } from '../types/github';
 import { formatExactDate } from '../lib/formatters';
@@ -25,10 +30,15 @@ import {
   loadCustomApiBaseUrl,
   saveCustomApiBaseUrl,
 } from '../lib/apiBase';
+import {
+  runConnectionDiagnostics,
+  type ConnectionDiagnosticReport,
+} from '../lib/connectionDiagnostics';
 
 interface GitHubSetupViewProps {
   authStatus: AuthStatusResponse | null;
   rateLimit: RateLimitInfo;
+  sampleRepo?: string;
   unzipSettings: UnzipFolderSettings;
   directoryName: string | null;
   onUpdateUnzipSettings: (next: UnzipFolderSettings) => void;
@@ -41,6 +51,7 @@ interface GitHubSetupViewProps {
 export function GitHubSetupView({
   authStatus,
   rateLimit,
+  sampleRepo,
   unzipSettings,
   directoryName,
   onUpdateUnzipSettings,
@@ -49,15 +60,29 @@ export function GitHubSetupView({
   onConnected,
   onLogout,
 }: GitHubSetupViewProps) {
-  const [copiedField, setCopiedField] = useState<'homepage' | 'callback' | 'tokenName' | null>(null);
+  const [copiedField, setCopiedField] = useState<
+    'homepage' | 'callback' | 'tokenName' | 'diagReport' | null
+  >(null);
   const [backendUrlInput, setBackendUrlInput] = useState<string>(() => loadCustomApiBaseUrl());
   const [backendUrlMsg, setBackendUrlMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
   );
+  const [diagRunning, setDiagRunning] = useState(false);
+  const [diagReport, setDiagReport] = useState<ConnectionDiagnosticReport | null>(null);
   const { isInstalled, isNativeApp } = usePWAInstall();
 
   const defaultBackendUrl = getDefaultApiBaseUrl();
   const activeBackendUrl = getApiBaseUrl();
+
+  const handleRunDiagnostics = async () => {
+    setDiagRunning(true);
+    try {
+      const report = await runConnectionDiagnostics(sampleRepo);
+      setDiagReport(report);
+    } finally {
+      setDiagRunning(false);
+    }
+  };
 
   const handleSaveBackendUrl = () => {
     const res = saveCustomApiBaseUrl(backendUrlInput);
@@ -85,7 +110,10 @@ export function GitHubSetupView({
       ? `${window.location.origin}/auth/callback`
       : authStatus?.callbackUrl || '';
 
-  const handleCopy = async (field: 'homepage' | 'callback' | 'tokenName', value: string) => {
+  const handleCopy = async (
+    field: 'homepage' | 'callback' | 'tokenName' | 'diagReport',
+    value: string,
+  ) => {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedField(field);
@@ -179,6 +207,96 @@ export function GitHubSetupView({
             </dd>
           </div>
         </dl>
+      </section>
+
+      {/* On-Demand Connection Diagnostics */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+              Diagnostyka połączenia
+            </h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
+              Sprawdź połączenie z backendem, nagłówki CORS, status tokenu{' '}
+              <code className="font-mono text-xs">GITHUB_TOKEN</code> i odpowiedź GitHub API
+              (przydatne przy debugowaniu aplikacji Android APK).
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {diagReport && (
+              <button
+                type="button"
+                onClick={() => void handleCopy('diagReport', diagReport.rawText)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
+              >
+                {copiedField === 'diagReport' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Skopiowano</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Kopiuj raport</span>
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleRunDiagnostics()}
+              disabled={diagRunning}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-black dark:hover:bg-white"
+            >
+              {diagRunning ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Activity className="h-3.5 w-3.5" />
+              )}
+              <span>{diagRunning ? 'Testowanie...' : 'Testuj połączenie'}</span>
+            </button>
+          </div>
+        </div>
+
+        {diagReport && (
+          <div className="mt-5 space-y-3 border-t border-slate-200 pt-5 dark:border-zinc-800/90">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 dark:border-zinc-800 dark:bg-black dark:text-zinc-200">
+              <div className="font-medium text-slate-900 dark:text-zinc-100">Diagnoza</div>
+              <p className="mt-1 leading-relaxed text-slate-600 dark:text-zinc-300">
+                {diagReport.diagnosis}
+              </p>
+            </div>
+
+            <div className="divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 dark:divide-zinc-800/90 dark:border-zinc-800/90">
+              {diagReport.checks.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-start gap-2.5 bg-white px-3.5 py-2.5 text-xs dark:bg-black"
+                >
+                  {item.status === 'ok' ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  ) : item.status === 'warn' ? (
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  ) : (
+                    <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-slate-900 dark:text-zinc-100">
+                      {item.label}
+                    </div>
+                    <div className="mt-0.5 text-slate-600 dark:text-zinc-300">{item.summary}</div>
+                    {item.details && (
+                      <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] text-slate-500 dark:text-zinc-400">
+                        {item.details}
+                      </pre>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Unzip & Target Folder (QuickShare) */}
