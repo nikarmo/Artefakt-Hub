@@ -3,7 +3,14 @@ import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { AlertTriangle, Menu, Moon, Plus, RefreshCw, Sun } from 'lucide-react';
 import type { ArtifactItem, GitHubUser, RepoArtifactsResult, TrackedRepo } from './types/github';
 import { formatRelativeTime, getExpiryInfo } from './lib/formatters';
-import { DEFAULT_FILTERS, filterArtifacts, type ArtifactFilters } from './lib/artifactFilters';
+import {
+  DEFAULT_FILTERS,
+  DEFAULT_RELEASE_FILTERS,
+  filterArtifacts,
+  type ArtifactFilters,
+} from './lib/artifactFilters';
+import { addTrackedRepos, applyTracks, groupReleases, tracksSource } from './lib/releases';
+import { canShareFiles } from './lib/fileActions';
 import { loadTheme, loadTrackedRepos, saveTheme, saveTrackedRepos } from './lib/storage';
 import {
   clearDirectoryHandle,
@@ -32,12 +39,14 @@ import { GitHubSetupView } from './components/GitHubSetupView';
 import { BottomTabBar, LandscapeRail, type ActiveSection } from './components/MobileNavigation';
 import { OfflineBanner } from './components/OfflineBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ReleasesView } from './components/ReleasesView';
 import { Sidebar } from './components/Sidebar';
 import { SummaryStrip, type SummaryStats } from './components/SummaryStrip';
 import { UpdatesPanel } from './components/UpdatesPanel';
 
 const SECTION_TITLES: Record<ActiveSection, { short: string | null; heading: string }> = {
   artifacts: { short: null, heading: 'Gotowe pliki z GitHub' },
+  releases: { short: null, heading: 'Wydania (Releases)' },
   apps: { short: 'Moje aplikacje', heading: 'Śledzone aplikacje' },
   setup: { short: 'Ustawienia', heading: 'Ustawienia' },
 };
@@ -50,6 +59,7 @@ export default function App() {
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [inspectingArtifact, setInspectingArtifact] = useState<ArtifactItem | null>(null);
   const [filters, setFilters] = useState<ArtifactFilters>(DEFAULT_FILTERS);
+  const [releaseFilters, setReleaseFilters] = useState<ArtifactFilters>(DEFAULT_RELEASE_FILTERS);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [unzipSettings, setUnzipSettings] = useState<UnzipFolderSettings>(loadUnzipSettings);
   const [directoryHandle, setDirectoryHandle] = useState<DirHandleWithPerms | null>(null);
@@ -63,7 +73,7 @@ export default function App() {
   const canDirectDownload = Boolean(authStatus?.canDirectDownload);
 
   const {
-    results,
+    results: fetchedResults,
     updatedAt: listUpdatedAt,
     repoUpdatedAt,
     stale,
@@ -80,6 +90,10 @@ export default function App() {
     deviceSignedIn: Boolean(deviceUser),
     backendCanDownload: canDirectDownload && !deviceUser,
   });
+  const results = useMemo(
+    () => applyTracks(fetchedResults, trackedRepos),
+    [fetchedResults, trackedRepos],
+  );
   const updatedAt =
     (selectedRepoFilter && repoUpdatedAt[selectedRepoFilter.toLowerCase()]) || listUpdatedAt;
   const downloads = useDownloads({
@@ -132,12 +146,19 @@ export default function App() {
 
   const selectRepo = useCallback(
     (repoFullName: string) => {
-      setActiveSection('artifacts');
+      const repo = trackedRepos.find(
+        (item) => item.fullName.toLowerCase() === repoFullName.toLowerCase(),
+      );
+      setActiveSection((current) => {
+        if (!repo) return 'artifacts';
+        if (current === 'releases' && tracksSource(repo, 'release')) return current;
+        return tracksSource(repo, 'actions') ? 'artifacts' : 'releases';
+      });
       setSelectedRepoFilter(repoFullName);
       setMobileMenuOpen(false);
       void refreshRepo(repoFullName);
     },
-    [refreshRepo],
+    [refreshRepo, trackedRepos],
   );
 
   const openAddModal = useCallback(() => {
@@ -188,11 +209,7 @@ export default function App() {
   };
 
   const handleAddRepos = (newRepos: TrackedRepo[]) => {
-    setTrackedRepos((prev) => {
-      const existing = new Set(prev.map((r) => r.fullName.toLowerCase()));
-      const additions = newRepos.filter((r) => !existing.has(r.fullName.toLowerCase()));
-      return additions.length === 0 ? prev : [...additions, ...prev];
-    });
+    setTrackedRepos((prev) => addTrackedRepos(prev, newRepos));
     showToast(
       newRepos.length === 1
         ? `Dodano repozytorium ${newRepos[0].fullName}`
@@ -207,18 +224,19 @@ export default function App() {
     showToast(`Usunięto ${fullName} z listy śledzonych.`);
   };
 
-  const resultsByRepo = useMemo(() => {
-    const tracked = new Set(trackedRepos.map((r) => r.fullName.toLowerCase()));
-    return new Map<string, RepoArtifactsResult>(
-      results
-        .map((item) => [item.repoFullName.toLowerCase(), item] as const)
-        .filter(([name]) => tracked.has(name)),
-    );
-  }, [results, trackedRepos]);
+  const resultsByRepo = useMemo(
+    () => new Map(results.map((item) => [item.repoFullName.toLowerCase(), item])),
+    [results],
+  );
 
-  const allArtifacts = useMemo(
-    () => [...resultsByRepo.values()].flatMap((item) => item.artifacts),
-    [resultsByRepo],
+  const allFiles = useMemo(() => results.flatMap((item) => item.artifacts), [results]);
+  const buildArtifacts = useMemo(
+    () => allFiles.filter((item) => item.source === 'actions'),
+    [allFiles],
+  );
+  const releaseFiles = useMemo(
+    () => allFiles.filter((item) => item.source === 'release'),
+    [allFiles],
   );
   const repoErrors = useMemo(
     () => [...resultsByRepo.values()].filter((item) => item.error),
@@ -232,27 +250,67 @@ export default function App() {
     [resultsByRepo, selectedRepoFilter],
   );
 
+  const releaseRepos = useMemo(
+    () => trackedRepos.filter((repo) => tracksSource(repo, 'release')),
+    [trackedRepos],
+  );
+  const readyBuildCount = useMemo(
+    () =>
+      buildArtifacts.filter(
+        (item) => getExpiryInfo(item.expiresAt, item.expired).status !== 'expired',
+      ).length,
+    [buildArtifacts],
+  );
+
   const summaryStats = useMemo<SummaryStats>(() => {
-    const ready = allArtifacts.filter(
+    const files =
+      activeSection === 'releases'
+        ? releaseFiles
+        : activeSection === 'artifacts'
+          ? buildArtifacts
+          : allFiles;
+    const ready = files.filter(
       (item) => getExpiryInfo(item.expiresAt, item.expired).status !== 'expired',
     );
     return {
-      reposCount: trackedRepos.length,
+      reposCount:
+        activeSection === 'releases'
+          ? releaseRepos.length
+          : activeSection === 'artifacts'
+            ? trackedRepos.filter((repo) => tracksSource(repo, 'actions')).length
+            : trackedRepos.length,
       readyCount: ready.length,
       totalBytes: ready.reduce((sum, item) => sum + item.sizeInBytes, 0),
-      latestTimestamp: allArtifacts.reduce<string | null>(
+      latestTimestamp: files.reduce<string | null>(
         (latest, item) =>
           !latest || Date.parse(item.createdAt) > Date.parse(latest) ? item.createdAt : latest,
         null,
       ),
     };
-  }, [allArtifacts, trackedRepos.length]);
+  }, [activeSection, allFiles, buildArtifacts, releaseFiles, releaseRepos, trackedRepos]);
 
   const filteredArtifacts = useMemo(
-    () => filterArtifacts(allArtifacts, filters, selectedRepoFilter),
-    [allArtifacts, filters, selectedRepoFilter],
+    () => filterArtifacts(buildArtifacts, filters, selectedRepoFilter),
+    [buildArtifacts, filters, selectedRepoFilter],
   );
-  const updates = useAppUpdates(allArtifacts);
+  const releases = useMemo(
+    () => groupReleases(releaseFiles, releaseFilters, selectedRepoFilter, isNativeCapacitorApp()),
+    [releaseFiles, releaseFilters, selectedRepoFilter],
+  );
+  const reposWithoutReleaseFiles = useMemo(
+    () =>
+      releaseRepos
+        .filter((repo) => {
+          const result = resultsByRepo.get(repo.fullName.toLowerCase());
+          return (
+            result && !result.error && !result.artifacts.some((item) => item.source === 'release')
+          );
+        })
+        .map((repo) => repo.fullName),
+    [releaseRepos, resultsByRepo],
+  );
+  const selectedRepo = trackedRepos.find((repo) => repo.fullName === selectedRepoFilter);
+  const updates = useAppUpdates(allFiles);
 
   const folderLabel =
     directoryHandle?.name ??
@@ -264,7 +322,8 @@ export default function App() {
       selectedRepoFilter={selectedRepoFilter}
       trackedRepos={trackedRepos}
       resultsByRepo={resultsByRepo}
-      readyCount={summaryStats.readyCount}
+      readyCount={readyBuildCount}
+      releaseCount={releaseFiles.length}
       authStatus={authStatus}
       onNavigate={navigate}
       onSelectRepo={selectRepo}
@@ -326,7 +385,9 @@ export default function App() {
               </button>
               <span className="hidden text-slate-300 sm:inline dark:text-zinc-700">/</span>
               <span className="truncate font-medium text-slate-900 dark:text-zinc-100">
-                {SECTION_TITLES[activeSection].short ?? selectedRepoFilter ?? 'Wszystkie artefakty'}
+                {SECTION_TITLES[activeSection].short ??
+                  selectedRepoFilter ??
+                  (activeSection === 'releases' ? 'Wszystkie wydania' : 'Wszystkie artefakty')}
               </span>
             </nav>
           </div>
@@ -387,21 +448,50 @@ export default function App() {
                 >
                   {updatedAt
                     ? `${stale || !isOnline ? 'Zapisana kopia listy, stan' : 'Aktualizacja'}: ${formatRelativeTime(new Date(updatedAt).toISOString())}`
-                    : 'Artefakty GitHub Actions i pliki z wydań (Releases) w jednym miejscu.'}
+                    : 'Pobieranie listy plików...'}
                 </p>
               )}
             </div>
 
-            {activeSection === 'artifacts' && selectedRepoFilter && (
-              <button
-                type="button"
-                onClick={() => setSelectedRepoFilter(null)}
-                className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
-              >
-                Pokaż ze wszystkich aplikacji
-              </button>
-            )}
+            {(activeSection === 'artifacts' || activeSection === 'releases') &&
+              selectedRepoFilter && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedRepoFilter(null)}
+                  className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  Pokaż ze wszystkich aplikacji
+                </button>
+              )}
           </div>
+
+          {selectedRepo &&
+            (activeSection === 'artifacts' || activeSection === 'releases') &&
+            tracksSource(selectedRepo, 'actions') &&
+            tracksSource(selectedRepo, 'release') && (
+              <div
+                role="tablist"
+                aria-label="Rodzaj plików"
+                className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:border dark:border-zinc-800 dark:bg-zinc-950"
+              >
+                {(['artifacts', 'releases'] as const).map((section) => (
+                  <button
+                    key={section}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSection === section}
+                    onClick={() => setActiveSection(section)}
+                    className={`min-h-[36px] rounded-md px-4 text-xs font-medium transition-colors ${
+                      activeSection === section
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {section === 'artifacts' ? 'Artefakty' : 'Wydania'}
+                  </button>
+                ))}
+              </div>
+            )}
 
           {activeSection === 'setup' ? (
             <GitHubSetupView
@@ -458,7 +548,7 @@ export default function App() {
                 </div>
               )}
 
-              {activeSection === 'artifacts' && !stale && repoErrors.length > 0 && (
+              {activeSection !== 'apps' && !stale && repoErrors.length > 0 && (
                 <div
                   role="status"
                   className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-zinc-950 dark:text-amber-300"
@@ -518,6 +608,35 @@ export default function App() {
                     </p>
                   )}
                 </>
+              ) : activeSection === 'releases' ? (
+                <>
+                  <ArtifactsToolbar
+                    releases
+                    filters={releaseFilters}
+                    onChange={(changes) => setReleaseFilters((prev) => ({ ...prev, ...changes }))}
+                    canDirectDownload={canDirectDownload}
+                    autoUnzip={unzipSettings.autoUnzip}
+                    folderLabel={folderLabel}
+                    onToggleAutoUnzip={() => {}}
+                    onOpenSetup={() => navigate('setup')}
+                  />
+                  <ReleasesView
+                    releases={releases}
+                    loading={loading}
+                    emptyRepos={selectedRepoFilter ? [] : reposWithoutReleaseFiles}
+                    hasReleaseRepos={releaseRepos.length > 0}
+                    canShare={canShareFiles() && (canDirectDownload || isNativeCapacitorApp())}
+                    busyIds={downloads.busyIds}
+                    onDownload={downloads.download}
+                    onShare={downloads.share}
+                    onSelectRepo={selectRepo}
+                    onAddRepo={openAddModal}
+                    onMessage={showToast}
+                  />
+                  <p className="text-center text-xs text-slate-500 dark:text-zinc-400">
+                    Lista obejmuje 10 ostatnich wydań każdego repozytorium.
+                  </p>
+                </>
               ) : (
                 <AppsGroupedView
                   trackedRepos={trackedRepos}
@@ -542,6 +661,7 @@ export default function App() {
 
       <AddRepoModal
         open={addModalOpen}
+        defaultTrack={activeSection === 'releases' ? 'releases' : 'all'}
         onClose={() => setAddModalOpen(false)}
         trackedRepos={trackedRepos}
         onAddRepos={handleAddRepos}

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Check, FolderGit2, Loader2, Lock, Plus, Search, User, X } from 'lucide-react';
-import type { GitHubRepoSummary, TrackedRepo } from '../types/github';
+import type { GitHubRepoSummary, RepoTrack, TrackedRepo } from '../types/github';
 import { formatRelativeTime, parseGitHubRepoInput } from '../lib/formatters';
-import { SUGGESTED_PUBLIC_REPOS } from '../lib/storage';
+import { combineTracks } from '../lib/releases';
+import { SUGGESTED_PUBLIC_REPOS, SUGGESTED_RELEASE_REPOS } from '../lib/storage';
 import { apiUrl } from '../lib/apiBase';
 import {
   fetchMyReposDirect,
@@ -10,8 +11,16 @@ import {
   fetchPublicUserReposDirect,
 } from '../lib/directGithubClient';
 
+const TRACK_OPTIONS: Array<{ id: RepoTrack; label: string }> = [
+  { id: 'all', label: 'Actions i wydania' },
+  { id: 'releases', label: 'Tylko wydania' },
+  { id: 'actions', label: 'Tylko Actions' },
+];
+
 interface AddRepoModalProps {
   open: boolean;
+  /** Choice preselected whenever the window opens. */
+  defaultTrack: RepoTrack;
   onClose: () => void;
   trackedRepos: TrackedRepo[];
   onAddRepos: (repos: TrackedRepo[]) => void;
@@ -24,6 +33,7 @@ type ModalTab = 'single' | 'import';
 
 export function AddRepoModal({
   open,
+  defaultTrack,
   onClose,
   trackedRepos,
   onAddRepos,
@@ -43,7 +53,17 @@ export function AddRepoModal({
   const [importLoading, setImportLoading] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
 
-  const trackedSet = new Set(trackedRepos.map((r) => r.fullName.toLowerCase()));
+  const [track, setTrack] = useState<RepoTrack>(defaultTrack);
+  useEffect(() => {
+    if (open) setTrack(defaultTrack);
+  }, [open, defaultTrack]);
+
+  // Adding again with another choice extends what is tracked, so only full overlap is blocked.
+  const trackedSet = new Set(
+    trackedRepos
+      .filter((r) => combineTracks(r.track, track) === (r.track ?? 'all'))
+      .map((r) => r.fullName.toLowerCase()),
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -131,6 +151,7 @@ export function AddRepoModal({
           private: verifiedRepo.private,
           htmlUrl: verifiedRepo.html_url,
           addedAt: new Date().toISOString(),
+          track,
         },
       ]);
       setSingleInput('');
@@ -260,6 +281,7 @@ export function AddRepoModal({
         private: r.private,
         htmlUrl: r.html_url,
         addedAt: new Date().toISOString(),
+        track,
       }));
 
     if (toAdd.length > 0) {
@@ -296,7 +318,7 @@ export function AddRepoModal({
             id="add-repo-modal-title"
             className="text-base font-semibold text-slate-900 landscape-compact:text-sm dark:text-zinc-100"
           >
-            Dodaj aplikacje z GitHub Actions
+            Dodaj repozytorium z GitHub
           </h2>
           <button
             type="button"
@@ -334,6 +356,28 @@ export function AddRepoModal({
               Importuj z konta / organizacji
             </button>
           </div>
+          <fieldset className="mt-3">
+            <legend className="mb-1.5 text-xs font-medium text-slate-500 dark:text-zinc-400">
+              Co śledzić
+            </legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {TRACK_OPTIONS.map((option) => (
+                <label
+                  key={option.id}
+                  className="flex min-h-[32px] cursor-pointer items-center gap-2 text-sm text-slate-700 dark:text-zinc-300"
+                >
+                  <input
+                    type="radio"
+                    name="repo-track"
+                    checked={track === option.id}
+                    onChange={() => setTrack(option.id)}
+                    className="h-4 w-4 accent-blue-600"
+                  />
+                  {option.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
         </div>
 
         {/* Body */}
@@ -392,33 +436,37 @@ export function AddRepoModal({
               {/* Quick public suggestions */}
               <div className="border-t border-slate-200 pt-4 dark:border-zinc-800/90">
                 <p className="mb-2.5 text-xs font-medium text-slate-500 dark:text-zinc-400">
-                  Szybkie przykłady publicznych repozytoriów z aktywnymi artefaktami
+                  {track === 'releases'
+                    ? 'Przykłady publicznych repozytoriów z wydaniami'
+                    : 'Przykłady publicznych repozytoriów z artefaktami'}
                 </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {SUGGESTED_PUBLIC_REPOS.map((item) => {
-                    const alreadyAdded = trackedSet.has(item.fullName.toLowerCase());
-                    return (
-                      <button
-                        key={item.fullName}
-                        type="button"
-                        disabled={alreadyAdded || singleLoading}
-                        onClick={() => void handleAddSingle(item.fullName)}
-                        className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:cursor-default disabled:opacity-60 dark:border-zinc-800 dark:bg-black dark:hover:border-zinc-700 dark:hover:bg-zinc-900"
-                      >
-                        <div className="min-w-0 pr-2">
-                          <div className="truncate font-mono text-xs font-medium text-slate-900 dark:text-zinc-100">
-                            {item.label}
+                  {(track === 'releases' ? SUGGESTED_RELEASE_REPOS : SUGGESTED_PUBLIC_REPOS).map(
+                    (item) => {
+                      const alreadyAdded = trackedSet.has(item.fullName.toLowerCase());
+                      return (
+                        <button
+                          key={item.fullName}
+                          type="button"
+                          disabled={alreadyAdded || singleLoading}
+                          onClick={() => void handleAddSingle(item.fullName)}
+                          className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:cursor-default disabled:opacity-60 dark:border-zinc-800 dark:bg-black dark:hover:border-zinc-700 dark:hover:bg-zinc-900"
+                        >
+                          <div className="min-w-0 pr-2">
+                            <div className="truncate font-mono text-xs font-medium text-slate-900 dark:text-zinc-100">
+                              {item.label}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-zinc-400">
+                              {item.hint}
+                            </div>
                           </div>
-                          <div className="text-xs text-slate-500 dark:text-zinc-400">
-                            {item.hint}
-                          </div>
-                        </div>
-                        <span className="shrink-0 text-xs font-medium text-blue-600 dark:text-blue-400">
-                          {alreadyAdded ? 'Dodano' : 'Dodaj'}
-                        </span>
-                      </button>
-                    );
-                  })}
+                          <span className="shrink-0 text-xs font-medium text-blue-600 dark:text-blue-400">
+                            {alreadyAdded ? 'Dodano' : 'Dodaj'}
+                          </span>
+                        </button>
+                      );
+                    },
+                  )}
                 </div>
               </div>
             </div>

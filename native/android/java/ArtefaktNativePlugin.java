@@ -317,7 +317,8 @@ public class ArtefaktNativePlugin extends Plugin {
             getContext(),
             enabled,
             call.getArray("repos", new JSArray()),
-            call.getObject("seen", new JSObject())
+            call.getObject("seen", new JSObject()),
+            call.getObject("tracks", new JSObject())
         );
         resolveNotifications(call, NewBuildJobService.isEnabled(getContext()));
     }

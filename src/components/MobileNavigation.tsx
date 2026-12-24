@@ -1,6 +1,6 @@
-import { FolderGit2, Layers, Plus, Settings2, type LucideIcon } from 'lucide-react';
+import { FolderGit2, Layers, Plus, Settings2, Tag, type LucideIcon } from 'lucide-react';
 
-export type ActiveSection = 'artifacts' | 'apps' | 'setup';
+export type ActiveSection = 'artifacts' | 'releases' | 'apps' | 'setup';
 
 interface MobileNavigationProps {
   activeSection: ActiveSection;
@@ -10,6 +10,7 @@ interface MobileNavigationProps {
 
 const ITEMS: Array<{ section: ActiveSection | null; label: string; icon: LucideIcon }> = [
   { section: 'artifacts', label: 'Artefakty', icon: Layers },
+  { section: 'releases', label: 'Wydania', icon: Tag },
   { section: 'apps', label: 'Aplikacje', icon: FolderGit2 },
   { section: null, label: 'Dodaj', icon: Plus },
   { section: 'setup', label: 'Ustawienia', icon: Settings2 },
@@ -49,7 +50,7 @@ export function BottomTabBar({ activeSection, onNavigate, onAddRepo }: MobileNav
       aria-label="Nawigacja mobilna"
       className="fixed right-0 bottom-0 left-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md landscape-compact:hidden lg:hidden dark:border-zinc-800/90 dark:bg-black/95"
     >
-      <div className="grid h-14 grid-cols-4 items-center">
+      <div className="grid h-14 grid-cols-5 items-center">
         {ITEMS.map(({ section, label, icon: Icon }) => (
           <button
             key={label}

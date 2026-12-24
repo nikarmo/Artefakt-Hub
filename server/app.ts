@@ -39,7 +39,7 @@ import {
   readResponseToBoundedBuffer,
   streamZipEntryToResponse,
 } from './zipService.ts';
-import { MAX_REPOS_PER_BATCH, describeGitHubError } from '../src/shared/github.ts';
+import { MAX_REPOS_PER_BATCH, parseRepoTrack, describeGitHubError } from '../src/shared/github.ts';
 import { pickAutoUnzipEntry } from '../src/shared/zipRules.ts';
 import type {
   ArtifactContentsResponse,
@@ -47,6 +47,7 @@ import type {
   BatchArtifactsResponse,
   RateLimitInfo,
   RepoArtifactsResult,
+  RepoTrack,
 } from '../src/types/github.ts';
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
@@ -367,15 +368,19 @@ app.get('/api/github/artifacts', async (req, res) => {
     .map((item) => item.trim())
     .filter(Boolean);
 
+  // "tracks" is parallel to "repos"; without it both artifacts and releases are fetched.
+  const tracks = typeof req.query['tracks'] === 'string' ? req.query['tracks'].split(',') : [];
+  const trackByRepo = new Map(rawList.map((name, i) => [name, parseRepoTrack(tracks[i])]));
+
   const uniqueRepos = Array.from(new Set(rawList)).slice(0, MAX_REPOS_PER_BATCH);
-  const parsedPairs: Array<{ owner: string; repo: string }> = [];
+  const parsedPairs: Array<{ owner: string; repo: string; track: RepoTrack }> = [];
 
   for (const fullName of uniqueRepos) {
     const parts = fullName.split('/');
     if (parts.length !== 2) continue;
     const [owner, repo] = parts;
     if (isValidGitHubSegment(owner) && isValidGitHubSegment(repo)) {
-      parsedPairs.push({ owner, repo });
+      parsedPairs.push({ owner, repo, track: trackByRepo.get(fullName) ?? 'all' });
     }
   }
 
@@ -387,10 +392,10 @@ app.get('/api/github/artifacts', async (req, res) => {
   for (let i = 0; i < parsedPairs.length; i += chunkSize) {
     const chunk = parsedPairs.slice(i, i + chunkSize);
     const settled = await Promise.all(
-      chunk.map(async ({ owner, repo }) => {
+      chunk.map(async ({ owner, repo, track }) => {
         try {
           const token = await resolveRepoToken(req, owner, repo);
-          return await fetchRepoArtifacts(owner, repo, token);
+          return await fetchRepoArtifacts(owner, repo, token, track);
         } catch {
           return {
             result: {

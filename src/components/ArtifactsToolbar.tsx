@@ -1,7 +1,20 @@
 import { FolderOpen, Search } from 'lucide-react';
-import type { ArtifactFilters, SortMode } from '../lib/artifactFilters';
+import type { ArtifactFilters, SortMode, StatusFilter } from '../lib/artifactFilters';
+
+const ARTIFACT_TABS: Array<{ id: StatusFilter; label: string }> = [
+  { id: 'ready', label: 'Gotowe' },
+  { id: 'latest', label: 'Najnowsze' },
+  { id: 'all', label: 'Wszystkie' },
+  { id: 'expired', label: 'Wygasłe' },
+];
+const RELEASE_TABS: Array<{ id: StatusFilter; label: string }> = [
+  { id: 'latest', label: 'Najnowsze' },
+  { id: 'all', label: 'Wszystkie' },
+];
 
 interface ArtifactsToolbarProps {
+  /** Releases never expire and are not unpacked, so some controls disappear. */
+  releases?: boolean;
   filters: ArtifactFilters;
   onChange: (changes: Partial<ArtifactFilters>) => void;
   canDirectDownload: boolean;
@@ -12,6 +25,7 @@ interface ArtifactsToolbarProps {
 }
 
 export function ArtifactsToolbar({
+  releases = false,
   filters,
   onChange,
   canDirectDownload,
@@ -29,7 +43,11 @@ export function ArtifactsToolbar({
             type="text"
             value={filters.searchQuery}
             onChange={(e) => onChange({ searchQuery: e.target.value })}
-            placeholder="Szukaj artefaktu, apki, gałęzi..."
+            placeholder={
+              releases
+                ? 'Szukaj pliku, wersji, repozytorium...'
+                : 'Szukaj artefaktu, apki, gałęzi...'
+            }
             className="h-9 w-full rounded-lg border border-slate-200 bg-white pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
         </div>
@@ -37,16 +55,9 @@ export function ArtifactsToolbar({
         <div
           className="inline-flex max-w-full items-center overflow-x-auto rounded-lg bg-slate-200/70 p-0.5 dark:border dark:border-zinc-800 dark:bg-zinc-950"
           role="tablist"
-          aria-label="Filtr statusu artefaktów"
+          aria-label={releases ? 'Filtr wydań' : 'Filtr statusu artefaktów'}
         >
-          {(
-            [
-              { id: 'ready', label: 'Gotowe' },
-              { id: 'latest', label: 'Najnowsze' },
-              { id: 'all', label: 'Wszystkie' },
-              { id: 'expired', label: 'Wygasłe' },
-            ] as const
-          ).map((tab) => (
+          {(releases ? RELEASE_TABS : ARTIFACT_TABS).map((tab) => (
             <button
               key={tab.id}
               type="button"
@@ -68,31 +79,33 @@ export function ArtifactsToolbar({
       <div className="flex flex-wrap items-center gap-2">
         {canDirectDownload && (
           <>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoUnzip}
-              onClick={onToggleAutoUnzip}
-              className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
-                autoUnzip
-                  ? 'border-blue-600/40 bg-blue-600/10 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-900'
-              }`}
-              title="Automatycznie rozpakowuj pojedyncze pliki i instalatory (APK, EXE, DMG)"
-            >
-              <span
-                className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
-                  autoUnzip ? 'bg-blue-600' : 'bg-slate-300 dark:bg-zinc-700'
+            {!releases && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoUnzip}
+                onClick={onToggleAutoUnzip}
+                className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                  autoUnzip
+                    ? 'border-blue-600/40 bg-blue-600/10 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-900'
                 }`}
+                title="Automatycznie rozpakowuj pojedyncze pliki i instalatory (APK, EXE, DMG)"
               >
                 <span
-                  className={`h-3 w-3 rounded-full bg-white transition-transform ${
-                    autoUnzip ? 'translate-x-3' : 'translate-x-0'
+                  className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
+                    autoUnzip ? 'bg-blue-600' : 'bg-slate-300 dark:bg-zinc-700'
                   }`}
-                />
-              </span>
-              <span>Auto-unzip</span>
-            </button>
+                >
+                  <span
+                    className={`h-3 w-3 rounded-full bg-white transition-transform ${
+                      autoUnzip ? 'translate-x-3' : 'translate-x-0'
+                    }`}
+                  />
+                </span>
+                <span>Auto-unzip</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -105,19 +118,6 @@ export function ArtifactsToolbar({
             </button>
           </>
         )}
-
-        <select
-          value={filters.sourceFilter}
-          onChange={(e) =>
-            onChange({ sourceFilter: e.target.value as ArtifactFilters['sourceFilter'] })
-          }
-          aria-label="Filtruj według źródła"
-          className="h-9 w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-blue-600 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200"
-        >
-          <option value="all">Artefakty i wydania</option>
-          <option value="actions">Tylko GitHub Actions</option>
-          <option value="release">Tylko wydania (Releases)</option>
-        </select>
 
         <select
           value={filters.platformFilter}
@@ -137,17 +137,19 @@ export function ArtifactsToolbar({
           <option value="other">Inne archiwa</option>
         </select>
 
-        <select
-          value={filters.sortMode}
-          onChange={(e) => onChange({ sortMode: e.target.value as SortMode })}
-          aria-label="Sortowanie"
-          className="h-9 w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-blue-600 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200"
-        >
-          <option value="newest">Sortuj: Najnowsze</option>
-          <option value="largest">Sortuj: Największe</option>
-          <option value="expiring">Sortuj: Wygasające wkrótce</option>
-          <option value="name">Sortuj: Nazwa A–Z</option>
-        </select>
+        {!releases && (
+          <select
+            value={filters.sortMode}
+            onChange={(e) => onChange({ sortMode: e.target.value as SortMode })}
+            aria-label="Sortowanie"
+            className="h-9 w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-blue-600 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200"
+          >
+            <option value="newest">Sortuj: Najnowsze</option>
+            <option value="largest">Sortuj: Największe</option>
+            <option value="expiring">Sortuj: Wygasające wkrótce</option>
+            <option value="name">Sortuj: Nazwa A–Z</option>
+          </select>
+        )}
       </div>
     </div>
   );

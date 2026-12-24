@@ -1,4 +1,4 @@
-import { FolderGit2, Layers, LogOut, Plus, Settings2, X } from 'lucide-react';
+import { FolderGit2, Layers, LogOut, Plus, Settings2, Tag, X } from 'lucide-react';
 import type { AuthStatusResponse, RepoArtifactsResult, TrackedRepo } from '../types/github';
 import type { ActiveSection } from './MobileNavigation';
 import { getExpiryInfo, isSafeHttpsUrl } from '../lib/formatters';
@@ -12,6 +12,7 @@ interface SidebarProps {
   trackedRepos: TrackedRepo[];
   resultsByRepo: Map<string, RepoArtifactsResult>;
   readyCount: number;
+  releaseCount: number;
   authStatus: AuthStatusResponse | null;
   onNavigate: (section: ActiveSection) => void;
   onSelectRepo: (repoFullName: string) => void;
@@ -27,6 +28,7 @@ export function Sidebar({
   trackedRepos,
   resultsByRepo,
   readyCount,
+  releaseCount,
   authStatus,
   onNavigate,
   onSelectRepo,
@@ -87,6 +89,24 @@ export function Sidebar({
               <span>Wszystkie artefakty</span>
             </span>
             <span className="font-mono text-xs tabular-nums opacity-80">{readyCount}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onNavigate('releases');
+            }}
+            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors landscape-compact:py-1.5 ${
+              activeSection === 'releases' && !selectedRepoFilter
+                ? 'bg-blue-600/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-400'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 whitespace-nowrap">
+              <Tag className="h-4 w-4 shrink-0" />
+              <span>Wydania</span>
+            </span>
+            <span className="font-mono text-xs tabular-nums opacity-80">{releaseCount}</span>
           </button>
 
           <button
@@ -156,7 +176,7 @@ export function Sidebar({
                     ).length
                   : 0;
                 const isSelected =
-                  activeSection === 'artifacts' &&
+                  (activeSection === 'artifacts' || activeSection === 'releases') &&
                   selectedRepoFilter?.toLowerCase() === repo.fullName.toLowerCase();
 
                 return (

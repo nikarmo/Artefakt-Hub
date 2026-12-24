@@ -121,7 +121,10 @@ export function getExpiryInfo(
 }
 
 export function parseGitHubRepoInput(raw: string): { owner: string; repo: string } | null {
-  const trimmed = raw.trim().replace(/\/+$/, '');
+  const trimmed = raw
+    .trim()
+    .replace(/[?#].*$/, '')
+    .replace(/\/+$/, '');
   if (!trimmed) return null;
 
   // Handle full GitHub URLs

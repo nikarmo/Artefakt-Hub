@@ -80,7 +80,12 @@ export interface BatchArtifactsResponse {
   authenticated: boolean;
 }
 
+/** What to show from a repository. */
+export type RepoTrack = 'all' | 'actions' | 'releases';
+
 export interface TrackedRepo {
+  /** Missing in lists saved before 1.6, which means "all". */
+  track?: RepoTrack;
   fullName: string;
   owner: string;
   name: string;

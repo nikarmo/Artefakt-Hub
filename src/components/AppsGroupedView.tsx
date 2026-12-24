@@ -103,9 +103,9 @@ export function AppsGroupedView({
           if (latestByName.length >= 4) break;
         }
 
-        const safeActionsUrl = isSafeHttpsUrl(`${repo.htmlUrl}/actions`)
-          ? `${repo.htmlUrl}/actions`
-          : '#';
+        const githubPage = repo.track === 'releases' ? 'releases' : 'actions';
+        const githubUrl = `${repo.htmlUrl}/${githubPage}`;
+        const safeGithubUrl = isSafeHttpsUrl(githubUrl) ? githubUrl : '#';
 
         return (
           <section
@@ -138,7 +138,7 @@ export function AppsGroupedView({
                     <>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">
-                        Ostatni build {formatRelativeTime(readyArtifacts[0].createdAt)}
+                        Ostatni plik {formatRelativeTime(readyArtifacts[0].createdAt)}
                       </span>
                     </>
                   )}
@@ -154,12 +154,12 @@ export function AppsGroupedView({
                   Wszystkie ({artifacts.length})
                 </button>
                 <a
-                  href={safeActionsUrl}
+                  href={safeGithubUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
-                  title="Otwórz GitHub Actions"
-                  aria-label="Otwórz GitHub Actions"
+                  title="Otwórz na GitHub"
+                  aria-label="Otwórz na GitHub"
                 >
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>

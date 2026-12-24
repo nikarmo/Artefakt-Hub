@@ -18,6 +18,11 @@ export function useBuildNotifications(
       ArtefaktNative.configureNotifications({
         enabled: true,
         repos: trackedRepos.map((repo) => repo.fullName),
+        tracks: Object.fromEntries(
+          trackedRepos.flatMap((repo) =>
+            repo.track && repo.track !== 'all' ? [[repo.fullName, repo.track]] : [],
+          ),
+        ),
         seen: collectSeenIds(results),
         askPermission,
       }),

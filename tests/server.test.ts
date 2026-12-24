@@ -115,6 +115,17 @@ describe('server token', () => {
   });
 });
 
+it('asks GitHub only for what a repository is tracked for', async () => {
+  const query = 'repos=me/open,me/other&tracks=releases,actions';
+  const data = await (await fetch(`${base}/api/github/artifacts?${query}`)).json();
+  expect(data.results).toHaveLength(2);
+  const paths = calls.map((call) => call.split('|')[0]);
+  expect(paths).toContain('/repos/me/open/releases');
+  expect(paths).not.toContain('/repos/me/open/actions/artifacts');
+  expect(paths).toContain('/repos/me/other/actions/artifacts');
+  expect(paths).not.toContain('/repos/me/other/releases');
+});
+
 describe('signed-in visitor', () => {
   it('uses their own token, also for private repositories', async () => {
     const status = await (await fetch(`${base}/api/auth/status`, visitor)).json();
