@@ -46,32 +46,33 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Oblicz wersję aplikacji (SemVer + numer builda + commit)
+      - name: Oblicz wersję aplikacji (SemVer + numer builda)
         id: version
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            BASE_VERSION="${GITHUB_REF_NAME#v}"
-          else
-            BASE_VERSION=$(node -p "require('./package.json').version || '1.0.0'")
-          fi
           RUN_NUM="${{ github.run_number }}"
           VERSION_CODE=$((100 + RUN_NUM))
-          SHORT_SHA="${GITHUB_SHA:0:7}"
           BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            IS_TAG="true"
+            BASE_VERSION="${GITHUB_REF_NAME#v}"
             VERSION_NAME="${BASE_VERSION}"
+            FILE_VERSION="v${BASE_VERSION}"
           else
+            IS_TAG="false"
+            BASE_VERSION=$(node -p "require('./package.json').version || '1.0.0'")
             VERSION_NAME="${BASE_VERSION}+b${RUN_NUM}"
+            FILE_VERSION="v${BASE_VERSION}-b${RUN_NUM}"
           fi
 
+          echo "is_tag=${IS_TAG}" >> "$GITHUB_OUTPUT"
           echo "base_version=${BASE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "run_num=${RUN_NUM}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "file_version=${FILE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
 
-          echo "Wersja aplikacji: v${VERSION_NAME} (versionCode=${VERSION_CODE}, commit=${SHORT_SHA})"
+          echo "Wersja aplikacji: v${VERSION_NAME} (versionCode=${VERSION_CODE}, tag=${IS_TAG})"
 
       - name: Skonfiguruj i zaakceptuj licencje Android SDK
         run: |
@@ -105,8 +106,8 @@ jobs:
           VITE_GITHUB_CLIENT_ID: ${{ vars.GITHUB_CLIENT_ID || secrets.GITHUB_CLIENT_ID || '' }}
           VITE_APP_VERSION: ${{ steps.version.outputs.base_version }}
           VITE_APP_BUILD: ${{ steps.version.outputs.run_num }}
-          VITE_APP_COMMIT: ${{ steps.version.outputs.short_sha }}
           VITE_APP_BUILD_DATE: ${{ steps.version.outputs.build_date }}
+          VITE_APP_IS_TAG: ${{ steps.version.outputs.is_tag }}
         run: |
           npm run build
           # W natywnym APK podmieniamy sw.js na czyszczący worker, aby po aktualizacji APK
@@ -340,14 +341,13 @@ jobs:
 
       - name: Przygotuj i zweryfikuj podpis pliku APK
         env:
-          BASE_VERSION: ${{ steps.version.outputs.base_version }}
-          RUN_NUM: ${{ steps.version.outputs.run_num }}
+          FILE_VERSION: ${{ steps.version.outputs.file_version }}
         run: |
           mkdir -p build-artifacts
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk "build-artifacts/ArtefaktHub-v${BASE_VERSION}-b${RUN_NUM}-release.apk"
+            cp android/app/build/outputs/apk/release/app-release.apk "build-artifacts/ArtefaktHub-${FILE_VERSION}-release.apk"
           elif [ -f android/app/build/outputs/apk/debug/app-debug.apk ]; then
-            cp android/app/build/outputs/apk/debug/app-debug.apk "build-artifacts/ArtefaktHub-v${BASE_VERSION}-b${RUN_NUM}-debug.apk"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "build-artifacts/ArtefaktHub-${FILE_VERSION}-debug.apk"
           else
             echo "Błąd: nie znaleziono wygenerowanego pliku APK." >&2
             exit 1
@@ -361,7 +361,7 @@ jobs:
       - name: Opublikuj artefakt Android APK w GitHub Actions
         uses: actions/upload-artifact@v7
         with:
-          name: ArtefaktHub-android-v${{ steps.version.outputs.base_version }}-b${{ steps.version.outputs.run_num }}
+          name: ArtefaktHub-android-${{ steps.version.outputs.file_version }}
           path: build-artifacts/*.apk
           retention-days: 30
           if-no-files-found: error

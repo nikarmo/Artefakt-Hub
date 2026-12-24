@@ -156,12 +156,12 @@ export function GitHubSetupView({
 
       {/* Connection Status Summary */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="break-words text-base leading-snug font-semibold text-slate-900 dark:text-zinc-100">
               Status połączenia z GitHub
             </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
+            <p className="mt-1.5 break-words text-sm leading-relaxed text-slate-500 dark:text-zinc-400">
               Połączenie konta GitHub (przez Device Flow na Androidzie albo backend na Web)
               odblokowuje bezpośrednie pobieranie, lokalne rozpakowywanie paczek, dostęp do
               prywatnych repozytoriów oraz limit 5000 zapytań na godzinę.
@@ -233,19 +233,18 @@ export function GitHubSetupView({
 
       {/* On-Demand Connection Diagnostics */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+            <h2 className="break-words text-base leading-snug font-semibold text-slate-900 dark:text-zinc-100">
               Diagnostyka połączenia
             </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
-              Sprawdź połączenie z backendem, nagłówki CORS, status tokenu{' '}
-              <code className="font-mono text-xs">GITHUB_TOKEN</code> i odpowiedź GitHub API
-              (przydatne przy debugowaniu aplikacji Android APK).
+            <p className="mt-1.5 break-words text-sm leading-relaxed text-slate-500 dark:text-zinc-400">
+              Sprawdź połączenie z GitHub API, status trybu samodzielnego Device Flow oraz
+              ewentualny serwer backendu.
             </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 self-start">
             {diagReport && (
               <button
                 type="button"
@@ -323,12 +322,12 @@ export function GitHubSetupView({
 
       {/* Unzip & Target Folder (QuickShare) */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+            <h2 className="break-words text-base leading-snug font-semibold text-slate-900 dark:text-zinc-100">
               Rozpakowywanie (Unzip) i folder docelowy / QuickShare
             </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
+            <p className="mt-1.5 break-words text-sm leading-relaxed text-slate-500 dark:text-zinc-400">
               Rozpakuj pobrane artefakty (np. <code className="font-mono">.apk</code>,{' '}
               <code className="font-mono">.exe</code>, <code className="font-mono">.dmg</code>) od
               razu bez archiwum ZIP i zapisuj je w wybranym folderze obserwowanym przez QuickShare.
@@ -345,7 +344,7 @@ export function GitHubSetupView({
                 autoUnzip: !unzipSettings.autoUnzip,
               })
             }
-            className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors sm:min-h-0 sm:h-9 ${
+            className={`inline-flex min-h-[40px] shrink-0 self-start items-center gap-2 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors sm:min-h-0 sm:h-9 ${
               unzipSettings.autoUnzip
                 ? 'border-blue-600/40 bg-blue-600/10 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300'
                 : 'border-slate-200 bg-white text-slate-600 dark:border-zinc-800 dark:bg-black dark:text-zinc-300'
@@ -369,7 +368,7 @@ export function GitHubSetupView({
         <div className="mt-5 space-y-4 border-t border-slate-200 pt-5 dark:border-zinc-800/90">
           {/* Selected local folder (File System Access API) */}
           {!isNativeApp && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 dark:border-zinc-800 dark:bg-black">
+            <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800 dark:bg-black">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-xs font-medium text-slate-900 dark:text-zinc-100">
                   {directoryName ? (
@@ -494,18 +493,18 @@ export function GitHubSetupView({
 
       {/* Mobile PWA & Android APK Pipeline */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+            <h2 className="break-words text-base leading-snug font-semibold text-slate-900 dark:text-zinc-100">
               Wersja mobilna (PWA) i Android APK
             </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
+            <p className="mt-1.5 break-words text-sm leading-relaxed text-slate-500 dark:text-zinc-400">
               ArtefaktHub działa jako instalowalna aplikacja PWA oraz posiada skonfigurowany
               projekt Capacitor i workflow GitHub Actions automatycznie budujący plik Android APK.
             </p>
           </div>
 
-          <div className="shrink-0">
+          <div className="shrink-0 self-start">
             {isNativeApp ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                 <Smartphone className="h-4 w-4" />
@@ -655,15 +654,15 @@ export function GitHubSetupView({
 
       {/* GITHUB_TOKEN Quick Setup Guide */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
-              Szybka konfiguracja: serwerowy GITHUB_TOKEN
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="break-words text-base leading-snug font-semibold text-slate-900 dark:text-zinc-100">
+              Szybka konfiguracja: serwerowy GITHUB_TOKEN (opcjonalnie dla Web)
             </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
-              Najprostszy sposób, szczególnie jeśli korzystasz z aplikacji mobilnej Android APK —
-              wystarczy jeden token w Secrets, bez zakładania GitHub OAuth App ani logowania się na
-              telefonie.
+            <p className="mt-1.5 break-words text-sm leading-relaxed text-slate-500 dark:text-zinc-400">
+              Przydatne w wersji webowej z backendem — jeden token w Secrets automatycznie włącza
+              pobieranie bez logowania OAuth. Na Androidzie nie jest wymagane przy użyciu Device
+              Flow.
             </p>
           </div>
           {authStatus?.serverTokenConfigured && (

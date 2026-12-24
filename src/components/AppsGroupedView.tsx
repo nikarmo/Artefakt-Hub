@@ -112,7 +112,7 @@ export function AppsGroupedView({
             className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-zinc-800/90 dark:bg-zinc-950"
           >
             {/* App Header */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-zinc-800/90">
+            <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5 dark:border-zinc-800/90">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <button
@@ -201,7 +201,7 @@ export function AppsGroupedView({
                   return (
                     <li
                       key={artifact.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-slate-50/80 dark:hover:bg-zinc-900/60"
+                      className="flex flex-col gap-3 px-4 py-3 transition-colors hover:bg-slate-50/80 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:hover:bg-zinc-900/60"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium text-slate-900 dark:text-zinc-100">

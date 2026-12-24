@@ -18,16 +18,17 @@ function readPackageVersion(): string {
 export default defineConfig(() => {
   const appVersion = (process.env.VITE_APP_VERSION || readPackageVersion()).trim();
   const appBuild = (process.env.VITE_APP_BUILD || process.env.GITHUB_RUN_NUMBER || 'dev').trim();
-  const rawCommit = (process.env.VITE_APP_COMMIT || process.env.GITHUB_SHA || '').trim();
-  const appCommit = rawCommit ? rawCommit.slice(0, 7) : 'local';
   const appBuildDate = (process.env.VITE_APP_BUILD_DATE || new Date().toISOString()).trim();
+  const isReleaseTag =
+    process.env.VITE_APP_IS_TAG === 'true' ||
+    Boolean(process.env.GITHUB_REF && process.env.GITHUB_REF.startsWith('refs/tags/v'));
 
   return {
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
       __APP_BUILD__: JSON.stringify(appBuild),
-      __APP_COMMIT__: JSON.stringify(appCommit),
       __APP_BUILD_DATE__: JSON.stringify(appBuildDate),
+      __APP_IS_RELEASE_TAG__: JSON.stringify(isReleaseTag),
     },
     plugins: [
       react(),
