@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -55,6 +56,22 @@ public class ArtefaktNativePlugin extends Plugin {
             cancelled.set(true);
         }
         executor.shutdown();
+    }
+
+    /** Paints the area behind the status and navigation bars. */
+    @PluginMethod
+    public void setBarsColor(PluginCall call) {
+        final int color;
+        try {
+            color = Color.parseColor(call.getString("color", ""));
+        } catch (IllegalArgumentException | StringIndexOutOfBoundsException e) {
+            call.reject("Nieprawidłowy kolor.");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            getActivity().findViewById(android.R.id.content).setBackgroundColor(color);
+            call.resolve();
+        });
     }
 
     // --- Secrets ---

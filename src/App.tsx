@@ -15,6 +15,7 @@ import {
   type UnzipFolderSettings,
 } from './lib/folderUnzip';
 import { isNativeCapacitorApp } from './lib/apiBase';
+import { ArtefaktNative } from './lib/nativeBridge';
 import { useAppUpdates } from './hooks/useAppUpdates';
 import { useArtifacts } from './hooks/useArtifacts';
 import { useBuildNotifications } from './hooks/useBuildNotifications';
@@ -61,14 +62,26 @@ export default function App() {
   const connected = Boolean(authStatus?.connected);
   const canDirectDownload = Boolean(authStatus?.canDirectDownload);
 
-  const { results, updatedAt, stale, rateLimit, loading, error, refresh, forgetResults } =
-    useArtifacts({
-      trackedRepos,
-      ready: session.ready,
-      accountKey: authStatus?.user?.login ?? (connected ? 'connected' : ''),
-      deviceSignedIn: Boolean(deviceUser),
-      backendCanDownload: canDirectDownload && !deviceUser,
-    });
+  const {
+    results,
+    updatedAt: listUpdatedAt,
+    repoUpdatedAt,
+    stale,
+    rateLimit,
+    loading,
+    error,
+    refresh,
+    refreshRepo,
+    forgetResults,
+  } = useArtifacts({
+    trackedRepos,
+    ready: session.ready,
+    accountKey: authStatus?.user?.login ?? (connected ? 'connected' : ''),
+    deviceSignedIn: Boolean(deviceUser),
+    backendCanDownload: canDirectDownload && !deviceUser,
+  });
+  const updatedAt =
+    (selectedRepoFilter && repoUpdatedAt[selectedRepoFilter.toLowerCase()]) || listUpdatedAt;
   const downloads = useDownloads({
     settings: unzipSettings,
     directoryHandle,
@@ -80,14 +93,14 @@ export default function App() {
   // Theme on <html>, <meta name="theme-color"> and the Android system bars
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', theme === 'dark' ? '#000000' : '#ffffff');
+    const barsColor = theme === 'dark' ? '#000000' : '#ffffff';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', barsColor);
     if (Capacitor.isNativePlatform()) {
       void SystemBars.show().catch(() => {});
       void SystemBars.setStyle({
         style: theme === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
       }).catch(() => {});
+      void ArtefaktNative.setBarsColor({ color: barsColor }).catch(() => {});
     }
     saveTheme(theme);
   }, [theme]);
@@ -117,11 +130,15 @@ export default function App() {
     setMobileMenuOpen(false);
   }, []);
 
-  const selectRepo = useCallback((repoFullName: string) => {
-    setActiveSection('artifacts');
-    setSelectedRepoFilter(repoFullName);
-    setMobileMenuOpen(false);
-  }, []);
+  const selectRepo = useCallback(
+    (repoFullName: string) => {
+      setActiveSection('artifacts');
+      setSelectedRepoFilter(repoFullName);
+      setMobileMenuOpen(false);
+      void refreshRepo(repoFullName);
+    },
+    [refreshRepo],
+  );
 
   const openAddModal = useCallback(() => {
     setAddModalOpen(true);
