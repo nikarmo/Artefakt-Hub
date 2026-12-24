@@ -443,12 +443,12 @@ export function GitHubSetupView({
               </p>
             </div>
 
-            <div className="flex flex-col justify-between">
-              <div>
+            <div className="flex flex-col justify-between gap-2">
+              <div className="space-y-2">
                 <span className="block text-xs font-medium text-slate-700 dark:text-zinc-300">
-                  Struktura zapisu (QuickShare)
+                  Struktura zapisu i auto-instalacja
                 </span>
-                <label className="mt-2 flex cursor-pointer items-center gap-2.5 text-xs text-slate-700 dark:text-zinc-300">
+                <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-700 dark:text-zinc-300">
                   <input
                     type="checkbox"
                     checked={unzipSettings.flatInFolder}
@@ -462,9 +462,26 @@ export function GitHubSetupView({
                   />
                   <span>Zapisuj płasko bez podfolderu (od razu widoczne w QuickShare)</span>
                 </label>
+                <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-700 dark:text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={unzipSettings.autoInstallApk}
+                    onChange={(e) =>
+                      onUpdateUnzipSettings({
+                        ...unzipSettings,
+                        autoInstallApk: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 dark:border-zinc-700 dark:bg-black"
+                  />
+                  <span>
+                    Uruchamiaj instalator Androida od razu po rozpakowaniu pliku{' '}
+                    <code className="font-mono">.apk</code>
+                  </span>
+                </label>
               </div>
 
-              <div className="mt-2 text-xs text-slate-500 dark:text-zinc-400">
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
                 Docelowa ścieżka:{' '}
                 <code className="font-mono text-slate-800 dark:text-zinc-200">
                   {effectiveTargetPreview}

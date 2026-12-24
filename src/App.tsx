@@ -350,7 +350,11 @@ export default function App() {
         showToast(result.error);
         return;
       }
-      if (directoryHandle || result.savedLocation.startsWith('Dokumenty/')) {
+      if (result.installStatus === 'launched') {
+        showToast(`Uruchomiono instalator: ${result.filename}`);
+      } else if (result.installMessage) {
+        showToast(result.installMessage);
+      } else if (directoryHandle || result.savedLocation.startsWith('Dokumenty/')) {
         showToast(`Zapisano: ${result.savedLocation}`);
       } else {
         showToast(`Rozpoczęto pobieranie: ${result.filename}`);
@@ -385,7 +389,13 @@ export default function App() {
         showToast(saved.error);
         return;
       }
-      showToast(`Zapisano: ${saved.savedLocation}`);
+      if (saved.installStatus === 'launched') {
+        showToast(`Uruchomiono instalator: ${saved.filename}`);
+      } else if (saved.installMessage) {
+        showToast(saved.installMessage);
+      } else {
+        showToast(`Zapisano: ${saved.savedLocation}`);
+      }
     },
     [unzipSettings, directoryHandle, showToast],
   );
@@ -441,7 +451,13 @@ export default function App() {
           showToast(saved.error);
           return;
         }
-        showToast(`Zapisano: ${saved.savedLocation}`);
+        if (saved.installStatus === 'launched') {
+          showToast(`Uruchomiono instalator: ${saved.filename}`);
+        } else if (saved.installMessage) {
+          showToast(saved.installMessage);
+        } else {
+          showToast(`Zapisano: ${saved.savedLocation}`);
+        }
         return;
       }
 

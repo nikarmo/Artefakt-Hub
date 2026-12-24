@@ -1,5 +1,11 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
-import { apiUrl, getApiBaseUrl, getDefaultApiBaseUrl, isNativeCapacitorApp } from './apiBase';
+import {
+  apiUrl,
+  getApiBaseUrl,
+  getDefaultApiBaseUrl,
+  isNativeCapacitorApp,
+  loadCustomApiBaseUrl,
+} from './apiBase';
 import { APP_VERSION_INFO } from './appVersion';
 import {
   getActiveDeviceClientId,
@@ -71,6 +77,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
 
   const appOrigin = typeof window !== 'undefined' ? window.location.origin : '(brak)';
   const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+  const customBackendUrl = loadCustomApiBaseUrl();
   const activeBackendUrl = getApiBaseUrl() || appOrigin;
   const defaultBackendUrl = getDefaultApiBaseUrl() || '(ten sam host)';
   const deviceUser = getDeviceUser();
@@ -99,7 +106,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
         deviceUser && deviceToken
           ? `Aktywny (@${deviceUser.login}) — bezpośrednie pobieranie i lokalny unzip bez backendu`
           : deviceClientId
-            ? 'Client ID gotowy — zaloguj się kodem GitHub w sekcji powyżej (bez backendu)'
+            ? 'Client ID gotowy — kliknij „Zaloguj kodem GitHub” na górze Ustawień (bez backendu)'
             : 'Nieskonfigurowany — podaj publiczny Client ID OAuth i zaloguj się kodem GitHub',
       details: `Client ID: ${deviceClientId ? `${deviceClientId.slice(0, 6)}...` : '(brak)'} • Lokalny silnik ZIP: fflate`,
     });
@@ -176,9 +183,17 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
     });
   }
 
-  // If Android standalone Device Flow is active, optional backend check is informational only
-  if (isNative && deviceUser && deviceToken) {
-    diagnosis = `Tryb samodzielny Android działa w 100% poprawnie (@${deviceUser.login}). Aplikacja łączy się bezpośrednio z GitHub i rozpakowuje ZIP lokalnie — żaden zewnętrzny backend nie jest potrzebny.`;
+  // On Android APK, standalone Device Flow is primary — skip unused default backend check unless a custom backend URL was explicitly configured
+  if (isNative && ((deviceUser && deviceToken) || !customBackendUrl)) {
+    if (deviceUser && deviceToken) {
+      diagnosis = `Tryb samodzielny Android działa w 100% poprawnie (@${deviceUser.login}). Aplikacja łączy się bezpośrednio z GitHub i rozpakowuje ZIP lokalnie — żaden zewnętrzny backend nie jest potrzebny.`;
+    } else if (deviceClientId) {
+      diagnosis =
+        'Wszystko jest gotowe do działania bez backendu! Masz już poprawny Client ID i bezpośrednie połączenie z GitHub działa — kliknij teraz niebieski przycisk „Zaloguj kodem GitHub” na samej górze Ustawień, aby odblokować prywatne repozytoria, pobieranie i lokalny unzip.';
+    } else {
+      diagnosis =
+        'Połączenie z GitHub działa. Aby korzystać z aplikacji Android bez backendu, wklej publiczny Client ID swojej aplikacji GitHub OAuth na górze Ustawień i kliknij „Zaloguj kodem GitHub”.';
+    }
 
     const rawLines = [
       `=== ArtefaktHub — Raport diagnostyczny ===`,
@@ -186,7 +201,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
       `Wersja aplikacji: ${appVersion}`,
       `Platforma: ${platform}`,
       `Tryb: Samodzielny Android (GitHub Device Flow — bez backendu)`,
-      `Konto: @${deviceUser.login}`,
+      `Konto: ${deviceUser ? `@${deviceUser.login}` : '(niezalogowano — kliknij Zaloguj kodem GitHub)'}`,
       `Online: ${online}`,
       ``,
       ...checks.map(

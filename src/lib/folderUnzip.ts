@@ -1,5 +1,6 @@
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { isNativeCapacitorApp } from './apiBase';
+import { installApkBytesOnAndroid, isApkFilename } from './apkInstaller';
 
 const DB_NAME = 'artefakthub_fs_db';
 const STORE_NAME = 'handles';
@@ -7,6 +8,7 @@ const DIR_HANDLE_KEY = 'unzip_target_dir';
 
 export interface UnzipFolderSettings {
   autoUnzip: boolean;
+  autoInstallApk: boolean;
   subfolderName: string;
   flatInFolder: boolean;
 }
@@ -15,6 +17,7 @@ const UNZIP_SETTINGS_KEY = 'artefakthub_unzip_settings_v1';
 
 export const DEFAULT_UNZIP_SETTINGS: UnzipFolderSettings = {
   autoUnzip: true,
+  autoInstallApk: true,
   subfolderName: 'ArtefaktHub',
   flatInFolder: false,
 };
@@ -35,6 +38,8 @@ export function loadUnzipSettings(): UnzipFolderSettings {
       const parsed = JSON.parse(raw) as Partial<UnzipFolderSettings>;
       return {
         autoUnzip: typeof parsed.autoUnzip === 'boolean' ? parsed.autoUnzip : true,
+        autoInstallApk:
+          typeof parsed.autoInstallApk === 'boolean' ? parsed.autoInstallApk : true,
         subfolderName:
           typeof parsed.subfolderName === 'string'
             ? sanitizeFolderName(parsed.subfolderName)
@@ -179,17 +184,22 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  return uint8ArrayToBase64(new Uint8Array(buffer));
-}
-
 export async function saveBytesToConfiguredTarget(params: {
   bytes: Uint8Array;
   filename: string;
   contentType?: string;
   settings: UnzipFolderSettings;
   directoryHandle: DirHandleWithPerms | null;
-}): Promise<{ ok: true; savedLocation: string; filename: string } | { ok: false; error: string }> {
+}): Promise<
+  | {
+      ok: true;
+      savedLocation: string;
+      filename: string;
+      installStatus?: 'launched' | 'needs_permission' | 'error';
+      installMessage?: string;
+    }
+  | { ok: false; error: string }
+> {
   const { bytes, settings, directoryHandle } = params;
   const safeName = params.filename.replace(/[\\/:*?"<>|]/g, '_').trim() || 'artifact-file';
 
@@ -206,6 +216,25 @@ export async function saveBytesToConfiguredTarget(params: {
         directory: Directory.Documents,
         recursive: true,
       });
+
+      if (settings.autoInstallApk && isApkFilename(safeName)) {
+        const installRes = await installApkBytesOnAndroid(bytes, safeName);
+        if (installRes.status === 'launched') {
+          return {
+            ok: true,
+            filename: safeName,
+            savedLocation: `Dokumenty/${relativePath}`,
+            installStatus: 'launched',
+          };
+        }
+        return {
+          ok: true,
+          filename: safeName,
+          savedLocation: `Dokumenty/${relativePath}`,
+          installStatus: installRes.status,
+          installMessage: installRes.message,
+        };
+      }
 
       return {
         ok: true,
@@ -283,7 +312,16 @@ export async function downloadAndSaveToConfiguredTarget(params: {
   fallbackFilename: string;
   settings: UnzipFolderSettings;
   directoryHandle: DirHandleWithPerms | null;
-}): Promise<{ ok: true; savedLocation: string; filename: string } | { ok: false; error: string }> {
+}): Promise<
+  | {
+      ok: true;
+      savedLocation: string;
+      filename: string;
+      installStatus?: 'launched' | 'needs_permission' | 'error';
+      installMessage?: string;
+    }
+  | { ok: false; error: string }
+> {
   const { downloadUrl, fallbackFilename, settings, directoryHandle } = params;
 
   // 1. Native Android APK (Capacitor Filesystem): save straight into Documents/<subfolder> or Documents/
@@ -295,7 +333,8 @@ export async function downloadAndSaveToConfiguredTarget(params: {
       }
       const filename = parseFilenameFromHeaders(resp.headers, fallbackFilename);
       const buffer = await resp.arrayBuffer();
-      const base64 = arrayBufferToBase64(buffer);
+      const bytes = new Uint8Array(buffer);
+      const base64 = uint8ArrayToBase64(bytes);
 
       const safeSub = !settings.flatInFolder ? sanitizeFolderName(settings.subfolderName) : '';
       const relativePath = safeSub ? `${safeSub}/${filename}` : filename;
@@ -306,6 +345,25 @@ export async function downloadAndSaveToConfiguredTarget(params: {
         directory: Directory.Documents,
         recursive: true,
       });
+
+      if (settings.autoInstallApk && isApkFilename(filename)) {
+        const installRes = await installApkBytesOnAndroid(bytes, filename);
+        if (installRes.status === 'launched') {
+          return {
+            ok: true,
+            filename,
+            savedLocation: `Dokumenty/${relativePath}`,
+            installStatus: 'launched',
+          };
+        }
+        return {
+          ok: true,
+          filename,
+          savedLocation: `Dokumenty/${relativePath}`,
+          installStatus: installRes.status,
+          installMessage: installRes.message,
+        };
+      }
 
       return {
         ok: true,

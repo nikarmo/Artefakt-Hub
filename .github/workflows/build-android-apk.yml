@@ -136,7 +136,7 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Skonfiguruj bezpieczne marginesy pasków systemowych w MainActivity (Android 15+)
+      - name: Skonfiguruj marginesy systemowe oraz natywny instalator APK (Android 15+)
         run: |
           MAIN_ACTIVITY=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
           if [ -z "$MAIN_ACTIVITY" ]; then
@@ -144,6 +144,109 @@ jobs:
             exit 1
           fi
           PKG_LINE=$(grep -m 1 '^package ' "$MAIN_ACTIVITY")
+          JAVA_DIR=$(dirname "$MAIN_ACTIVITY")
+
+          # Dodaj uprawnienie REQUEST_INSTALL_PACKAGES do AndroidManifest.xml (wymagane do uruchamiania instalatora APK)
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST"; then
+            sed -i 's|</manifest>|    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n</manifest>|' "$MANIFEST"
+          fi
+
+          # Natywny plugin Capacitor uruchamiający systemowy instalator Androida dla rozpakowanych plików .apk
+          cat <<EOF > "${JAVA_DIR}/ApkInstallerPlugin.java"
+          ${PKG_LINE}
+
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.provider.Settings;
+          import androidx.core.content.FileProvider;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.File;
+          import java.io.IOException;
+
+          @CapacitorPlugin(name = "ApkInstaller")
+          public class ApkInstallerPlugin extends Plugin {
+              @PluginMethod
+              public void canRequestPackageInstalls(PluginCall call) {
+                  boolean granted = true;
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      granted = getContext().getPackageManager().canRequestPackageInstalls();
+                  }
+                  JSObject res = new JSObject();
+                  res.put("granted", granted);
+                  call.resolve(res);
+              }
+
+              @PluginMethod
+              public void installApk(PluginCall call) {
+                  String relativePath = call.getString("path");
+                  if (relativePath == null || relativePath.trim().isEmpty()) {
+                      call.reject("Brak ścieżki do pliku APK.");
+                      return;
+                  }
+                  if (!relativePath.toLowerCase().endsWith(".apk")) {
+                      call.reject("Dozwolone są wyłącznie pliki .apk.");
+                      return;
+                  }
+
+                  File apkFile;
+                  try {
+                      File cacheDir = getContext().getCacheDir().getCanonicalFile();
+                      apkFile = new File(cacheDir, relativePath).getCanonicalFile();
+                      if (!apkFile.getPath().startsWith(cacheDir.getPath() + File.separator)) {
+                          call.reject("Nieprawidłowa ścieżka pliku APK.");
+                          return;
+                      }
+                  } catch (IOException e) {
+                      call.reject("Nie udało się zweryfikować ścieżki pliku APK.", e);
+                      return;
+                  }
+
+                  if (!apkFile.isFile()) {
+                      call.reject("Nie znaleziono rozpakowanego pliku APK w pamięci podręcznej.");
+                      return;
+                  }
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                      !getContext().getPackageManager().canRequestPackageInstalls()) {
+                      Intent permIntent = new Intent(
+                          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                          Uri.parse("package:" + getContext().getPackageName())
+                      );
+                      permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(permIntent);
+
+                      JSObject res = new JSObject();
+                      res.put("launched", false);
+                      res.put("needsPermission", true);
+                      call.resolve(res);
+                      return;
+                  }
+
+                  try {
+                      String authority = getContext().getPackageName() + ".fileprovider";
+                      Uri contentUri = FileProvider.getUriForFile(getContext(), authority, apkFile);
+                      Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                      installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
+                      installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(installIntent);
+
+                      JSObject res = new JSObject();
+                      res.put("launched", true);
+                      res.put("needsPermission", false);
+                      call.resolve(res);
+                  } catch (Exception e) {
+                      call.reject("Nie udało się uruchomić systemowego instalatora APK.", e);
+                  }
+              }
+          }
+          EOF
+
           cat <<EOF > "$MAIN_ACTIVITY"
           ${PKG_LINE}
 
@@ -159,6 +262,7 @@ jobs:
           public class MainActivity extends BridgeActivity {
               @Override
               protected void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(ApkInstallerPlugin.class);
                   super.onCreate(savedInstanceState);
                   EdgeToEdge.enable(this);
                   getWindow().getDecorView().setBackgroundColor(Color.BLACK);
@@ -178,7 +282,7 @@ jobs:
               }
           }
           EOF
-          echo "Zaktualizowano $MAIN_ACTIVITY"
+          echo "Zaktualizowano $MAIN_ACTIVITY, ${JAVA_DIR}/ApkInstallerPlugin.java oraz $MANIFEST"
 
       - name: Skonfiguruj wersję aplikacji w Gradle (aktualizacja bez odinstalowywania)
         env:
