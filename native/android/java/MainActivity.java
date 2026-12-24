@@ -18,7 +18,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ArtefaktNativePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
-        getWindow().getDecorView().setBackgroundColor(Color.BLACK);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Otherwise Android lays its own grey scrim over the navigation buttons.
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -30,7 +33,10 @@ public class MainActivity extends BridgeActivity {
             getWindow().setAttributes(lp);
         }
 
+        // Shows behind both system bars. The decor view will not do: Capacitor's SystemBars repaints
+        // it with the grey system theme colour. The web app sets the colour of its own theme later.
         View contentView = findViewById(android.R.id.content);
+        contentView.setBackgroundColor(Color.BLACK);
         ViewCompat.setOnApplyWindowInsetsListener(contentView, (view, windowInsets) -> {
             Insets systemBars = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()

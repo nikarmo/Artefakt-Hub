@@ -12,6 +12,7 @@ export type SeenIds = Record<string, { artifact: number; release: number }>;
 
 /** Implemented in native/android/java/ArtefaktNativePlugin.java. Paths are relative to the app cache. */
 interface ArtefaktNativePlugin {
+  setBarsColor(options: { color: string }): Promise<void>;
   secureSet(options: { key: string; value: string }): Promise<void>;
   secureGet(options: { key: string }): Promise<{ value: string | null }>;
   secureRemove(options: { key: string }): Promise<void>;

@@ -42,14 +42,32 @@ async function fetchFromBackend(repoNames: string[]): Promise<BatchArtifactsResp
   return merged;
 }
 
-interface UseArtifactsOptions {
+interface FetchOptions {
+  deviceSignedIn: boolean;
+  backendCanDownload: boolean;
+}
+
+async function fetchResults(
+  repoNames: string[],
+  { deviceSignedIn, backendCanDownload }: FetchOptions,
+): Promise<{ data: BatchArtifactsResponse; notice: string | null }> {
+  let notice: string | null = null;
+  if (!deviceSignedIn && !(isNativeCapacitorApp() && !backendCanDownload)) {
+    const data = await fetchFromBackend(repoNames).catch(() => null);
+    if (data) return { data, notice };
+    if (!isNativeCapacitorApp()) {
+      notice = 'Backend serwera jest niedostępny. Dane pochodzą z publicznego api.github.com.';
+    }
+  }
+  return { data: await fetchBatchArtifactsDirect(repoNames), notice };
+}
+
+interface UseArtifactsOptions extends FetchOptions {
   trackedRepos: TrackedRepo[];
   /** Session check finished. */
   ready: boolean;
   /** Changes when somebody signs in or out. */
   accountKey: string;
-  deviceSignedIn: boolean;
-  backendCanDownload: boolean;
 }
 
 export function useArtifacts({
@@ -63,6 +81,8 @@ export function useArtifacts({
   const [results, setResults] = useState<RepoArtifactsResult[]>(cached?.results ?? []);
   /** When the visible data was last confirmed by GitHub. */
   const [updatedAt, setUpdatedAt] = useState<number | null>(cached?.savedAt ?? null);
+  /** Repositories (lower case) refreshed on their own after the whole list. */
+  const [repoUpdatedAt, setRepoUpdatedAt] = useState<Record<string, number>>({});
   const [stale, setStale] = useState(Boolean(cached));
   const [rateLimit, setRateLimit] = useState<RateLimitInfo>(NO_LIMIT_INFO);
   const [loading, setLoading] = useState(false);
@@ -70,6 +90,8 @@ export function useArtifacts({
   const [refreshCount, setRefreshCount] = useState(0);
 
   const requestId = useRef(0);
+  /** The whole list is being fetched or about to be. */
+  const fullLoad = useRef(false);
   const lastAttempt = useRef(0);
   const visibleResults = useRef(results);
 
@@ -81,6 +103,7 @@ export function useArtifacts({
     visibleResults.current = [];
     setResults([]);
     setUpdatedAt(null);
+    setRepoUpdatedAt({});
     setStale(false);
     setLoading(false);
   }, []);
@@ -88,11 +111,13 @@ export function useArtifacts({
   useEffect(() => {
     if (!ready) return;
     const id = ++requestId.current;
+    fullLoad.current = true;
     const isCurrent = () => id === requestId.current;
 
     const load = async () => {
       const repoNames = trackedRepos.map((repo) => repo.fullName);
       if (repoNames.length === 0) {
+        fullLoad.current = false;
         visibleResults.current = [];
         setResults([]);
         setError(null);
@@ -105,17 +130,13 @@ export function useArtifacts({
       setLoading(true);
       setError(null);
 
-      let notice: string | null = null;
-      let data: BatchArtifactsResponse | null = null;
-      if (!deviceSignedIn && !(isNativeCapacitorApp() && !backendCanDownload)) {
-        data = await fetchFromBackend(repoNames).catch(() => null);
-        if (!data && !isNativeCapacitorApp()) {
-          notice = 'Backend serwera jest niedostępny. Dane pochodzą z publicznego api.github.com.';
-        }
-      }
-      data ??= await fetchBatchArtifactsDirect(repoNames);
+      const { data, notice } = await fetchResults(repoNames, {
+        deviceSignedIn,
+        backendCanDownload,
+      });
       // A newer request (or sign-out) replaced this one: its answer must not win.
       if (!isCurrent()) return;
+      fullLoad.current = false;
 
       const merged = mergeResults(visibleResults.current, data.results);
       const allFailed = data.results.every(isNetworkFailure);
@@ -130,6 +151,7 @@ export function useArtifacts({
       }
       setError(notice);
       setUpdatedAt(Date.now());
+      setRepoUpdatedAt({});
       saveCachedResults({ savedAt: Date.now(), results: merged });
     };
 
@@ -137,6 +159,43 @@ export function useArtifacts({
     const timer = window.setTimeout(() => void load(), 50);
     return () => window.clearTimeout(timer);
   }, [ready, trackedRepos, accountKey, deviceSignedIn, backendCanDownload, refreshCount]);
+
+  /** Fetches one repository; the others keep their data. */
+  const refreshRepo = useCallback(
+    async (repoFullName: string) => {
+      // The whole list is already on its way and includes this repository.
+      if (!ready || fullLoad.current) return;
+      // Everything is out of date, so one repository would not be enough.
+      if (stale) {
+        refresh();
+        return;
+      }
+      const id = ++requestId.current;
+      setLoading(true);
+      const { data, notice } = await fetchResults([repoFullName], {
+        deviceSignedIn,
+        backendCanDownload,
+      });
+      if (id !== requestId.current) return;
+
+      setLoading(false);
+      setRateLimit(data.rateLimit);
+      const key = repoFullName.toLowerCase();
+      const [fresh] = mergeResults(visibleResults.current, data.results);
+      if (!fresh) return;
+      const isSame = (item: RepoArtifactsResult) => item.repoFullName.toLowerCase() === key;
+      const merged = visibleResults.current.some(isSame)
+        ? visibleResults.current.map((item) => (isSame(item) ? fresh : item))
+        : [...visibleResults.current, fresh];
+      visibleResults.current = merged;
+      setResults(merged);
+      if (data.results.every(isNetworkFailure)) return;
+      setError(notice);
+      setRepoUpdatedAt((prev) => ({ ...prev, [key]: Date.now() }));
+      if (updatedAt) saveCachedResults({ savedAt: updatedAt, results: merged });
+    },
+    [ready, stale, refresh, deviceSignedIn, backendCanDownload, updatedAt],
+  );
 
   // Coming back to the app or going online refreshes data older than a few minutes.
   useEffect(() => {
@@ -152,5 +211,16 @@ export function useArtifacts({
     };
   }, [refresh]);
 
-  return { results, updatedAt, stale, rateLimit, loading, error, refresh, forgetResults };
+  return {
+    results,
+    updatedAt,
+    repoUpdatedAt,
+    stale,
+    rateLimit,
+    loading,
+    error,
+    refresh,
+    refreshRepo,
+    forgetResults,
+  };
 }
