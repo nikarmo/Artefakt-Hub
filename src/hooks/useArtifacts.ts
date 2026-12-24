@@ -19,15 +19,19 @@ import { fetchBatchArtifactsDirect } from '../lib/directGithubClient';
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
 const NO_LIMIT_INFO: RateLimitInfo = { remaining: null, limit: null, resetAt: null };
 
-async function fetchFromBackend(repoNames: string[]): Promise<BatchArtifactsResponse> {
+async function fetchFromBackend(repos: TrackedRepo[]): Promise<BatchArtifactsResponse> {
   const merged: BatchArtifactsResponse = {
     results: [],
     rateLimit: NO_LIMIT_INFO,
     authenticated: false,
   };
-  for (let i = 0; i < repoNames.length; i += MAX_REPOS_PER_BATCH) {
-    const query = encodeURIComponent(repoNames.slice(i, i + MAX_REPOS_PER_BATCH).join(','));
-    const resp = await fetch(apiUrl(`/api/github/artifacts?repos=${query}`), {
+  for (let i = 0; i < repos.length; i += MAX_REPOS_PER_BATCH) {
+    const batch = repos.slice(i, i + MAX_REPOS_PER_BATCH);
+    const query = new URLSearchParams({
+      repos: batch.map((repo) => repo.fullName).join(','),
+      tracks: batch.map((repo) => repo.track ?? 'all').join(','),
+    });
+    const resp = await fetch(apiUrl(`/api/github/artifacts?${query}`), {
       credentials: 'include',
     });
     const contentType = resp.headers.get('content-type') || '';
@@ -48,18 +52,18 @@ interface FetchOptions {
 }
 
 async function fetchResults(
-  repoNames: string[],
+  repos: TrackedRepo[],
   { deviceSignedIn, backendCanDownload }: FetchOptions,
 ): Promise<{ data: BatchArtifactsResponse; notice: string | null }> {
   let notice: string | null = null;
   if (!deviceSignedIn && !(isNativeCapacitorApp() && !backendCanDownload)) {
-    const data = await fetchFromBackend(repoNames).catch(() => null);
+    const data = await fetchFromBackend(repos).catch(() => null);
     if (data) return { data, notice };
     if (!isNativeCapacitorApp()) {
       notice = 'Backend serwera jest niedostępny. Dane pochodzą z publicznego api.github.com.';
     }
   }
-  return { data: await fetchBatchArtifactsDirect(repoNames), notice };
+  return { data: await fetchBatchArtifactsDirect(repos), notice };
 }
 
 interface UseArtifactsOptions extends FetchOptions {
@@ -115,8 +119,7 @@ export function useArtifacts({
     const isCurrent = () => id === requestId.current;
 
     const load = async () => {
-      const repoNames = trackedRepos.map((repo) => repo.fullName);
-      if (repoNames.length === 0) {
+      if (trackedRepos.length === 0) {
         fullLoad.current = false;
         visibleResults.current = [];
         setResults([]);
@@ -130,7 +133,7 @@ export function useArtifacts({
       setLoading(true);
       setError(null);
 
-      const { data, notice } = await fetchResults(repoNames, {
+      const { data, notice } = await fetchResults(trackedRepos, {
         deviceSignedIn,
         backendCanDownload,
       });
@@ -165,6 +168,9 @@ export function useArtifacts({
     async (repoFullName: string) => {
       // The whole list is already on its way and includes this repository.
       if (!ready || fullLoad.current) return;
+      const key = repoFullName.toLowerCase();
+      const repo = trackedRepos.find((item) => item.fullName.toLowerCase() === key);
+      if (!repo) return;
       // Everything is out of date, so one repository would not be enough.
       if (stale) {
         refresh();
@@ -172,7 +178,7 @@ export function useArtifacts({
       }
       const id = ++requestId.current;
       setLoading(true);
-      const { data, notice } = await fetchResults([repoFullName], {
+      const { data, notice } = await fetchResults([repo], {
         deviceSignedIn,
         backendCanDownload,
       });
@@ -180,7 +186,6 @@ export function useArtifacts({
 
       setLoading(false);
       setRateLimit(data.rateLimit);
-      const key = repoFullName.toLowerCase();
       const [fresh] = mergeResults(visibleResults.current, data.results);
       if (!fresh) return;
       const isSame = (item: RepoArtifactsResult) => item.repoFullName.toLowerCase() === key;
@@ -194,7 +199,7 @@ export function useArtifacts({
       setRepoUpdatedAt((prev) => ({ ...prev, [key]: Date.now() }));
       if (updatedAt) saveCachedResults({ savedAt: updatedAt, results: merged });
     },
-    [ready, stale, refresh, deviceSignedIn, backendCanDownload, updatedAt],
+    [ready, trackedRepos, stale, refresh, deviceSignedIn, backendCanDownload, updatedAt],
   );
 
   // Coming back to the app or going online refreshes data older than a few minutes.

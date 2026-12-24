@@ -37,6 +37,14 @@ export const SUGGESTED_PUBLIC_REPOS: Array<{
   { fullName: 'oven-sh/bun', label: 'oven-sh/bun', hint: 'Runtime / Binaries' },
 ];
 
+/** Projects that attach installers to their releases. */
+export const SUGGESTED_RELEASE_REPOS: typeof SUGGESTED_PUBLIC_REPOS = [
+  { fullName: 'localsend/localsend', label: 'localsend/localsend', hint: 'Android / Desktop' },
+  { fullName: 'termux/termux-app', label: 'termux/termux-app', hint: 'Android' },
+  { fullName: 'ImranR98/Obtainium', label: 'ImranR98/Obtainium', hint: 'Android' },
+  { fullName: 'neovim/neovim', label: 'neovim/neovim', hint: 'Linux / macOS / Windows' },
+];
+
 export function loadTrackedRepos(): TrackedRepo[] {
   try {
     const raw = window.localStorage.getItem(TRACKED_REPOS_KEY);

@@ -30,6 +30,9 @@ interface ArtifactTableProps {
   autoUnzip: boolean;
   hasCustomFolder: boolean;
   hasTrackedRepos: boolean;
+  /** Files that exist but do not match the filters. */
+  hiddenByFilters: number;
+  onClearFilters: () => void;
   onSelectRepo: (repoFullName: string) => void;
   onInspectContents: (artifact: ArtifactItem) => void;
   onDownloadArtifact: (artifact: ArtifactItem) => Promise<void>;
@@ -45,6 +48,8 @@ export function ArtifactTable({
   autoUnzip,
   hasCustomFolder,
   hasTrackedRepos,
+  hiddenByFilters,
+  onClearFilters,
   onSelectRepo,
   onInspectContents,
   onDownloadArtifact,
@@ -132,15 +137,28 @@ export function ArtifactTable({
           <PackageOpen className="h-5 w-5" />
         </div>
         <h3 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
-          {hasTrackedRepos
-            ? 'Brak artefaktów spełniających wybrane kryteria'
-            : 'Dodaj pierwsze repozytorium GitHub'}
+          {hiddenByFilters > 0
+            ? 'Filtry ukrywają wszystkie pliki'
+            : hasTrackedRepos
+              ? 'Brak artefaktów'
+              : 'Dodaj pierwsze repozytorium GitHub'}
         </h3>
         <p className="mt-1.5 max-w-md text-sm text-slate-500 dark:text-zinc-400">
-          {hasTrackedRepos
-            ? 'Zmień filtry wyszukiwania albo dodaj kolejne repozytoria budowane przez GitHub Actions.'
-            : 'Wskaż repozytoria swoich aplikacji lub połącz konto GitHub, aby zebrać wszystkie gotowe pliki instalacyjne i paczki buildów w jednym miejscu.'}
+          {hiddenByFilters > 0
+            ? `Są tu pliki (${hiddenByFilters}), ale żaden nie pasuje do wybranych filtrów.`
+            : hasTrackedRepos
+              ? 'GitHub Actions nie udostępnia tu teraz żadnych plików. Pliki z wydań są w zakładce „Wydania”.'
+              : 'Wskaż repozytoria swoich aplikacji lub połącz konto GitHub, aby zebrać wszystkie gotowe pliki instalacyjne i paczki buildów w jednym miejscu.'}
         </p>
+        {hiddenByFilters > 0 && (
+          <button
+            type="button"
+            onClick={onClearFilters}
+            className="mt-5 inline-flex min-h-[44px] items-center rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+          >
+            Wyczyść filtry
+          </button>
+        )}
         {!hasTrackedRepos && (
           <button
             type="button"

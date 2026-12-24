@@ -1,4 +1,9 @@
-import type { GitHubRepoSummary, GitHubUser, RateLimitInfo } from '../src/types/github.ts';
+import type {
+  GitHubRepoSummary,
+  GitHubUser,
+  RateLimitInfo,
+  RepoTrack,
+} from '../src/types/github.ts';
 import {
   GITHUB_API_BASE,
   OWN_REPOS_PATH,
@@ -137,8 +142,13 @@ export async function fetchRepoInfo(
   };
 }
 
-export function fetchRepoArtifacts(owner: string, repo: string, token: string | null) {
-  return fetchRepoFiles(owner, repo, createJsonFetcher(token), Boolean(token));
+export function fetchRepoArtifacts(
+  owner: string,
+  repo: string,
+  token: string | null,
+  track: RepoTrack,
+) {
+  return fetchRepoFiles(owner, repo, createJsonFetcher(token), Boolean(token), track);
 }
 
 export type ResolvedDownload =

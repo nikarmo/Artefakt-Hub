@@ -6,6 +6,7 @@ import type {
   GitHubRepoSummary,
   RateLimitInfo,
   RepoArtifactsResult,
+  RepoTrack,
 } from '../types/github.ts';
 
 export const GITHUB_API_BASE = 'https://api.github.com';
@@ -277,30 +278,45 @@ export function describeGitHubError(
 
 const isOk = (status: number) => status >= 200 && status < 300;
 
+export function parseRepoTrack(value: string | undefined): RepoTrack {
+  return value === 'actions' || value === 'releases' ? value : 'all';
+}
+
+const NOT_FETCHED: GitHubJsonResponse = { status: 200, headers: {}, data: null };
+
 /** Fetches Actions artifacts (paged) and release assets of one repository. */
 export async function fetchRepoFiles(
   owner: string,
   repo: string,
   getJson: GitHubJsonFetcher,
   authenticated: boolean,
+  track: RepoTrack = 'all',
 ): Promise<{ result: RepoArtifactsResult; rateLimit: RateLimitInfo }> {
   const repoFullName = `${owner}/${repo}`;
   const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const [firstPage, releases] = await Promise.all([
-    getJson(`${base}/actions/artifacts?per_page=${PAGE_SIZE}&page=1`),
-    // Releases are an extra: their failure must not hide the artifacts.
-    getJson(`${base}/releases?per_page=${RELEASES_PER_REPO}`).catch(() => null),
+    track === 'releases'
+      ? NOT_FETCHED
+      : getJson(`${base}/actions/artifacts?per_page=${PAGE_SIZE}&page=1`),
+    track === 'actions'
+      ? NOT_FETCHED
+      : getJson(`${base}/releases?per_page=${RELEASES_PER_REPO}`).catch((err: unknown) => {
+          // Next to artifacts releases are an extra: their failure must not hide the rest.
+          if (track === 'releases') throw err;
+          return null;
+        }),
   ]);
-  let rateLimit = parseRateLimit(firstPage.headers);
+  const main = track === 'releases' && releases ? releases : firstPage;
+  let rateLimit = parseRateLimit(main.headers);
 
-  if (!isOk(firstPage.status)) {
+  if (!isOk(main.status)) {
     return {
       result: {
         repoFullName,
         artifacts: [],
         totalCount: 0,
-        error: describeGitHubError(firstPage.status, rateLimit, authenticated),
-        statusCode: firstPage.status,
+        error: describeGitHubError(main.status, rateLimit, authenticated),
+        statusCode: main.status,
       },
       rateLimit,
     };

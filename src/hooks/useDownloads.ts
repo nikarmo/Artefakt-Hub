@@ -31,6 +31,7 @@ export function useDownloads({
   onMessage,
 }: UseDownloadsOptions) {
   const [active, setActive] = useState<ActiveDownload[]>([]);
+  const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const controllers = useRef(new Map<string, AbortController>());
 
   const run = useCallback(
@@ -42,6 +43,7 @@ export function useDownloads({
       }
       const controller = new AbortController();
       controllers.current.set(key, controller);
+      setBusyIds(new Set(controllers.current.keys()));
       const context: DownloadContext = {
         settings,
         directoryHandle,
@@ -61,6 +63,7 @@ export function useDownloads({
         onMessage(controller.signal.aborted ? 'Anulowano pobieranie.' : describeFileError(err));
       } finally {
         controllers.current.delete(key);
+        setBusyIds(new Set(controllers.current.keys()));
         setActive((list) => list.filter((item) => item.key !== key));
       }
     },
@@ -77,5 +80,5 @@ export function useDownloads({
   );
   const cancel = useCallback((key: string) => controllers.current.get(key)?.abort(), []);
 
-  return { active, download, share, cancel };
+  return { active, busyIds, download, share, cancel };
 }

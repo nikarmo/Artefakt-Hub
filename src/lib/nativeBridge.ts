@@ -38,6 +38,8 @@ interface ArtefaktNativePlugin {
   configureNotifications(options: {
     enabled: boolean;
     repos?: string[];
+    /** Repositories tracked for one source only; the others are checked for both. */
+    tracks?: Record<string, 'actions' | 'releases'>;
     seen?: SeenIds;
     askPermission?: boolean;
   }): Promise<{ enabled: boolean }>;

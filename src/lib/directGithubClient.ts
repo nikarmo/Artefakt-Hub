@@ -4,6 +4,7 @@ import type {
   GitHubRepoSummary,
   RateLimitInfo,
   RepoArtifactsResult,
+  RepoTrack,
 } from '../types/github';
 import {
   GITHUB_API_BASE,
@@ -111,18 +112,18 @@ export async function fetchPublicUserReposDirect(username: string): Promise<Repo
 }
 
 export async function fetchBatchArtifactsDirect(
-  repoFullNames: string[],
+  repos: Array<{ fullName: string; track?: RepoTrack }>,
 ): Promise<BatchArtifactsResponse> {
   const authenticated = Boolean(getDeviceAccessToken());
   const results: RepoArtifactsResult[] = [];
   let rateLimit: RateLimitInfo = { remaining: null, limit: null, resetAt: null };
 
-  for (let i = 0; i < repoFullNames.length; i += CONCURRENT_REPOS) {
+  for (let i = 0; i < repos.length; i += CONCURRENT_REPOS) {
     const settled = await Promise.all(
-      repoFullNames.slice(i, i + CONCURRENT_REPOS).map(async (fullName) => {
+      repos.slice(i, i + CONCURRENT_REPOS).map(async ({ fullName, track }) => {
         const [owner = '', repo = ''] = fullName.split('/');
         try {
-          return await fetchRepoFiles(owner, repo, githubGetJson, authenticated);
+          return await fetchRepoFiles(owner, repo, githubGetJson, authenticated, track);
         } catch {
           return {
             result: {

@@ -29,6 +29,7 @@ public class NewBuildJobService extends JobService {
     private static final String PREFS = "artefakthub-notifications";
     private static final String KEY_REPOS = "repos";
     private static final String KEY_SEEN = "seen";
+    private static final String KEY_TRACKS = "tracks";
     private static final String CHANNEL_ID = "new-builds";
     private static final int JOB_ID = 4101;
     private static final long PERIOD_MS = 60 * 60 * 1000L;
@@ -40,8 +41,11 @@ public class NewBuildJobService extends JobService {
         return scheduler(context).getPendingJob(JOB_ID) != null;
     }
 
-    /** seen maps repo -> {artifact, release}: newest artifact and release asset ids already shown. */
-    static void configure(Context context, boolean enabled, JSONArray repos, JSONObject seen) {
+    /**
+     * seen maps repo -> {artifact, release}: newest artifact and release asset ids already shown.
+     * tracks maps repo -> "actions" or "releases" when only one of them is wanted.
+     */
+    static void configure(Context context, boolean enabled, JSONArray repos, JSONObject seen, JSONObject tracks) {
         JobScheduler scheduler = scheduler(context);
         if (!enabled) {
             scheduler.cancel(JOB_ID);
@@ -54,6 +58,7 @@ public class NewBuildJobService extends JobService {
                 .edit()
                 .putString(KEY_REPOS, repos.toString())
                 .putString(KEY_SEEN, seen.toString())
+                .putString(KEY_TRACKS, tracks.toString())
                 .commit();
         }
         if (scheduler.getPendingJob(JOB_ID) == null) {
@@ -107,13 +112,15 @@ public class NewBuildJobService extends JobService {
     private void checkAll() {
         try {
             JSONArray repos = new JSONArray(prefs(this).getString(KEY_REPOS, "[]"));
+            JSONObject tracks = new JSONObject(prefs(this).getString(KEY_TRACKS, "{}"));
             String token = readToken();
             for (int i = 0; i < Math.min(repos.length(), MAX_REPOS); i++) {
                 if (Thread.currentThread().isInterrupted()) {
                     return;
                 }
                 try {
-                    checkRepo(repos.getString(i), token);
+                    String repo = repos.getString(i);
+                    checkRepo(repo, tracks.optString(repo), token);
                 } catch (IOException | JSONException e) {
                     // One unreachable repository must not stop the others.
                 }
@@ -123,12 +130,13 @@ public class NewBuildJobService extends JobService {
         }
     }
 
-    private void checkRepo(String repo, String token) throws IOException, JSONException {
+    private void checkRepo(String repo, String track, String token) throws IOException, JSONException {
         String base = "https://api.github.com/repos/" + repo;
         long newestArtifact = 0;
         String artifactName = null;
-        JSONArray artifacts = new JSONObject(get(base + "/actions/artifacts?per_page=30", token))
-            .optJSONArray("artifacts");
+        JSONArray artifacts = "releases".equals(track)
+            ? null
+            : new JSONObject(get(base + "/actions/artifacts?per_page=30", token)).optJSONArray("artifacts");
         for (int i = 0; artifacts != null && i < artifacts.length(); i++) {
             JSONObject item = artifacts.getJSONObject(i);
             if (!item.optBoolean("expired") && item.getLong("id") > newestArtifact) {
@@ -139,7 +147,9 @@ public class NewBuildJobService extends JobService {
 
         long newestRelease = 0;
         String releaseName = null;
-        JSONArray releases = new JSONArray(get(base + "/releases?per_page=5", token));
+        JSONArray releases = "actions".equals(track)
+            ? new JSONArray()
+            : new JSONArray(get(base + "/releases?per_page=5", token));
         for (int i = 0; i < releases.length(); i++) {
             JSONObject item = releases.getJSONObject(i);
             JSONArray assets = item.optJSONArray("assets");

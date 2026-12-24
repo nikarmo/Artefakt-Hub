@@ -1,4 +1,4 @@
-import type { ArtifactItem, ArtifactPlatform, ArtifactSource } from '../types/github';
+import type { ArtifactItem, ArtifactPlatform } from '../types/github';
 import { artifactStem } from './appUpdates';
 import { getExpiryInfo } from './formatters';
 
@@ -8,7 +8,6 @@ export type SortMode = 'newest' | 'largest' | 'name' | 'expiring';
 export interface ArtifactFilters {
   searchQuery: string;
   statusFilter: StatusFilter;
-  sourceFilter: 'all' | ArtifactSource;
   platformFilter: 'all' | ArtifactPlatform;
   sortMode: SortMode;
 }
@@ -16,9 +15,13 @@ export interface ArtifactFilters {
 export const DEFAULT_FILTERS: ArtifactFilters = {
   searchQuery: '',
   statusFilter: 'ready',
-  sourceFilter: 'all',
   platformFilter: 'all',
   sortMode: 'newest',
+};
+
+export const DEFAULT_RELEASE_FILTERS: ArtifactFilters = {
+  ...DEFAULT_FILTERS,
+  statusFilter: 'latest',
 };
 
 const isExpired = (item: ArtifactItem) =>
@@ -47,7 +50,6 @@ export function filterArtifacts(
     if (filters.statusFilter !== 'all') {
       if (isExpired(item) !== (filters.statusFilter === 'expired')) return false;
     }
-    if (filters.sourceFilter !== 'all' && item.source !== filters.sourceFilter) return false;
     if (filters.platformFilter !== 'all' && item.platform !== filters.platformFilter) return false;
     return (
       !query ||

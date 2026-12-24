@@ -4,6 +4,9 @@ Panel zbierający w jednym miejscu artefakty GitHub Actions i pliki z wydań (Re
 śledzonych repozytoriów. Działa jako strona (PWA) i jako aplikacja Android, która pobiera,
 rozpakowuje i instaluje pliki APK.
 
+Przy dodawaniu repozytorium wybierasz, co śledzić: Actions, wydania albo jedno i drugie. Wydania
+można śledzić w dowolnym publicznym repozytorium, bez logowania.
+
 ## Uruchomienie
 
 Wymagany Node.js 24 i [Bun](https://bun.sh) (zależności są zapisane w `bun.lock`).
