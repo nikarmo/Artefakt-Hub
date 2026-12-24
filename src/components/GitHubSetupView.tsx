@@ -10,7 +10,6 @@ import {
   FolderOpen,
   Loader2,
   LogOut,
-  Smartphone,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -22,6 +21,7 @@ import {
   supportsDirectoryPicker,
   type UnzipFolderSettings,
 } from '../lib/folderUnzip';
+import { CollapsibleSection } from './CollapsibleSection';
 import { GitHubConnectButton } from './GitHubConnectButton';
 import { GitHubDeviceLoginCard } from './GitHubDeviceLoginCard';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -44,6 +44,8 @@ interface GitHubSetupViewProps {
   sampleRepo?: string;
   unzipSettings: UnzipFolderSettings;
   directoryName: string | null;
+  notificationsEnabled: boolean;
+  onToggleNotifications: () => Promise<void>;
   onUpdateUnzipSettings: (next: UnzipFolderSettings) => void;
   onPickDirectory: () => Promise<void>;
   onClearDirectory: () => Promise<void>;
@@ -60,6 +62,8 @@ export function GitHubSetupView({
   sampleRepo,
   unzipSettings,
   directoryName,
+  notificationsEnabled,
+  onToggleNotifications,
   onUpdateUnzipSettings,
   onPickDirectory,
   onClearDirectory,
@@ -68,9 +72,9 @@ export function GitHubSetupView({
   onDeviceLogout,
   onLogout,
 }: GitHubSetupViewProps) {
-  const [copiedField, setCopiedField] = useState<
-    'homepage' | 'callback' | 'tokenName' | 'diagReport' | null
-  >(null);
+  const [copiedField, setCopiedField] = useState<'homepage' | 'callback' | 'diagReport' | null>(
+    null,
+  );
   const [backendUrlInput, setBackendUrlInput] = useState<string>(() => loadCustomApiBaseUrl());
   const [backendUrlMsg, setBackendUrlMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
@@ -118,10 +122,7 @@ export function GitHubSetupView({
       ? `${window.location.origin}/auth/callback`
       : authStatus?.callbackUrl || '';
 
-  const handleCopy = async (
-    field: 'homepage' | 'callback' | 'tokenName' | 'diagReport',
-    value: string,
-  ) => {
+  const handleCopy = async (field: 'homepage' | 'callback' | 'diagReport', value: string) => {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedField(field);
@@ -148,11 +149,13 @@ export function GitHubSetupView({
   return (
     <div className="max-w-3xl space-y-6">
       {/* Standalone Android Device Flow Login (Zero Backend Required) */}
-      <GitHubDeviceLoginCard
-        deviceUser={deviceUser}
-        onDeviceConnected={onDeviceConnected}
-        onDeviceLogout={onDeviceLogout}
-      />
+      {isNativeApp && (
+        <GitHubDeviceLoginCard
+          deviceUser={deviceUser}
+          onDeviceConnected={onDeviceConnected}
+          onDeviceLogout={onDeviceLogout}
+        />
+      )}
 
       {/* Connection Status Summary */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
@@ -195,7 +198,7 @@ export function GitHubSetupView({
                 : authStatus?.connected
                   ? `Połączono (${authStatus.user?.login ? `@${authStatus.user.login}` : 'OAuth'})`
                   : authStatus?.serverTokenConfigured
-                    ? 'Aktywny token serwerowy'
+                    ? 'Bez logowania (repozytoria publiczne)'
                     : 'Tryb publiczny (bez logowania)'}
             </dd>
           </div>
@@ -491,37 +494,32 @@ export function GitHubSetupView({
         </div>
       </section>
 
-      {/* Mobile PWA & Android APK Pipeline */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-          <div className="min-w-0 flex-1">
-            <h2 className="break-words text-base leading-snug font-semibold text-slate-900 dark:text-zinc-100">
-              Wersja mobilna (PWA) i Android APK
-            </h2>
-            <p className="mt-1.5 break-words text-sm leading-relaxed text-slate-500 dark:text-zinc-400">
-              ArtefaktHub działa jako instalowalna aplikacja PWA oraz posiada skonfigurowany
-              projekt Capacitor i workflow GitHub Actions automatycznie budujący plik Android APK.
-            </p>
-          </div>
-
-          <div className="shrink-0 self-start">
-            {isNativeApp ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                <Smartphone className="h-4 w-4" />
-                <span>Android APK · {APP_VERSION_INFO.shortLabel}</span>
+      {/* Background notifications */}
+      {isNativeApp && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
+          <label className="flex cursor-pointer items-center justify-between gap-4">
+            <span className="min-w-0">
+              <span className="block text-base font-semibold text-slate-900 dark:text-zinc-100">
+                Powiadomienia o nowych buildach
               </span>
-            ) : isInstalled ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                <Smartphone className="h-4 w-4" />
-                <span>PWA · {APP_VERSION_INFO.shortLabel}</span>
+              <span className="mt-1 block text-sm text-slate-500 dark:text-zinc-400">
+                Android sprawdza śledzone repozytoria mniej więcej co godzinę, także przy zamkniętej
+                aplikacji.
               </span>
-            ) : (
-              <PWAInstallButton variant="full" />
-            )}
-          </div>
-        </div>
+            </span>
+            <input
+              type="checkbox"
+              checked={notificationsEnabled}
+              onChange={() => void onToggleNotifications()}
+              className="h-5 w-5 shrink-0 rounded border-slate-300 text-blue-600 focus:ring-blue-600 dark:border-zinc-700 dark:bg-black"
+            />
+          </label>
+        </section>
+      )}
 
-        <dl className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 text-sm sm:grid-cols-3 dark:border-zinc-800/90">
+      {/* Version and installation */}
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
+        <dl className="text-sm">
           <div>
             <dt className="text-xs text-slate-500 dark:text-zinc-400">Zainstalowana wersja</dt>
             <dd className="mt-1 font-mono text-xs font-medium text-slate-900 tabular-nums dark:text-zinc-100">
@@ -533,406 +531,244 @@ export function GitHubSetupView({
                 : 'Wersjonowanie SemVer z package.json + numer builda CI.'}
             </p>
           </div>
-          <div>
-            <dt className="text-xs text-slate-500 dark:text-zinc-400">Workflow GitHub Actions</dt>
-            <dd className="mt-1 font-mono text-xs font-medium text-slate-900 dark:text-zinc-100">
-              .github/workflows/build-android-apk.yml
-            </dd>
-            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-              Pobiera wersję z tagu <code className="font-mono">v*</code> lub{' '}
-              <code className="font-mono">package.json</code> i automatycznie podbija{' '}
-              <code className="font-mono">versionCode</code>.
-            </p>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500 dark:text-zinc-400">Gotowy artefakt Android</dt>
-            <dd className="mt-1 font-mono text-xs font-medium text-slate-900 dark:text-zinc-100">
-              ArtefaktHub-android-v{APP_VERSION_INFO.version}-b&lt;nr&gt;
-            </dd>
-            <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-              ID pakietu: <code className="font-mono">app.artefakthub.android</code>. Po wypchnięciu
-              repo na GitHub możesz dodać je tutaj i pobierać kolejne APK bezpośrednio z panelu.
-            </p>
-          </div>
         </dl>
-
-        <div className="mt-4 border-t border-slate-200 pt-4 text-xs text-slate-500 dark:border-zinc-800/90 dark:text-zinc-400">
-          <p>
-            Workflow automatycznie utrzymuje stały klucz podpisu Debug w cache GitHub Actions (a po
-            dodaniu sekretów{' '}
-            <code className="font-mono text-slate-700 dark:text-zinc-300">
-              ANDROID_KEYSTORE_BASE64
-            </code>
-            ,{' '}
-            <code className="font-mono text-slate-700 dark:text-zinc-300">
-              ANDROID_KEYSTORE_PASSWORD
-            </code>
-            ,{' '}
-            <code className="font-mono text-slate-700 dark:text-zinc-300">ANDROID_KEY_ALIAS</code>,{' '}
-            <code className="font-mono text-slate-700 dark:text-zinc-300">
-              ANDROID_KEY_PASSWORD
-            </code>{' '}
-            podpisuje paczkę permanentnym kluczem Release) oraz zwiększa{' '}
-            <code className="font-mono">versionCode</code> — dzięki temu nowe wersje APK instalują
-            się jako aktualizacja bez odinstalowywania aplikacji.
-          </p>
-        </div>
-
-        {/* Backend Server URL for Mobile APK */}
-        <div className="mt-4 space-y-2.5 border-t border-slate-200 pt-4 dark:border-zinc-800/90">
-          <div>
-            <label
-              htmlFor="backend-url-input"
-              className="block text-xs font-medium text-slate-700 dark:text-zinc-300"
-            >
-              Adres serwera backendu (dla aplikacji Android APK)
-            </label>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-              Aplikacja mobilna łączy się z tym serwerem i automatycznie korzysta ze skonfigurowanych
-              tam sekretów GitHub (<code className="font-mono">GITHUB_TOKEN</code> / OAuth) — bez
-              zapisywania kluczy na telefonie.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              id="backend-url-input"
-              type="url"
-              value={backendUrlInput}
-              onChange={(e) => {
-                setBackendUrlInput(e.target.value);
-                setBackendUrlMsg(null);
-              }}
-              placeholder={defaultBackendUrl || homepageUrl}
-              className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-800 dark:bg-black dark:text-zinc-100 dark:placeholder:text-zinc-600"
-            />
-            <div className="flex shrink-0 items-center gap-2">
-              {backendUrlInput && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    saveCustomApiBaseUrl('');
-                    setBackendUrlInput('');
-                    setBackendUrlMsg({
-                      type: 'ok',
-                      text: 'Przywrócono domyślny adres serwera.',
-                    });
-                    onConnected();
-                  }}
-                  className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-black dark:text-zinc-300 dark:hover:bg-zinc-900"
-                >
-                  Domyślny
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleSaveBackendUrl}
-                className="inline-flex h-9 items-center rounded-lg bg-slate-900 px-3.5 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-slate-800 dark:bg-zinc-100 dark:text-black dark:hover:bg-white"
-              >
-                Zapisz adres
-              </button>
-            </div>
-          </div>
-          <div className="text-xs text-slate-500 dark:text-zinc-400">
-            Aktywny backend:{' '}
-            <code className="font-mono text-slate-700 dark:text-zinc-300">
-              {activeBackendUrl || homepageUrl}
-            </code>
-          </div>
-          {backendUrlMsg && (
-            <p
-              className={`text-xs ${
-                backendUrlMsg.type === 'err'
-                  ? 'text-red-600 dark:text-red-400'
-                  : 'text-emerald-700 dark:text-emerald-400'
-              }`}
-            >
-              {backendUrlMsg.text}
-            </p>
-          )}
-        </div>
+        {!isNativeApp && !isInstalled && <PWAInstallButton variant="full" />}
       </section>
 
-      {/* GITHUB_TOKEN Quick Setup Guide */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-          <div className="min-w-0 flex-1">
-            <h2 className="break-words text-base leading-snug font-semibold text-slate-900 dark:text-zinc-100">
-              Szybka konfiguracja: serwerowy GITHUB_TOKEN (opcjonalnie dla Web)
-            </h2>
-            <p className="mt-1.5 break-words text-sm leading-relaxed text-slate-500 dark:text-zinc-400">
-              Przydatne w wersji webowej z backendem — jeden token w Secrets automatycznie włącza
-              pobieranie bez logowania OAuth. Na Androidzie nie jest wymagane przy użyciu Device
-              Flow.
-            </p>
-          </div>
-          {authStatus?.serverTokenConfigured && (
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              <Check className="h-3.5 w-3.5" />
-              <span>Token aktywny</span>
-            </span>
-          )}
-        </div>
-
-        <ol className="mt-5 space-y-4 text-sm text-slate-700 dark:text-zinc-300">
-          <li className="flex gap-3">
-            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
-              01.
-            </span>
-            <div className="space-y-1.5">
-              <p>
-                Wygeneruj nowy{' '}
-                <strong className="font-medium text-slate-900 dark:text-zinc-100">
-                  Fine-grained personal access token
-                </strong>{' '}
-                w ustawieniach GitHub:
+      {isNativeApp && (
+        <CollapsibleSection title="Własny serwer backendu" hint="Opcjonalne">
+          {/* Backend Server URL for Mobile APK */}
+          <div className="space-y-2.5">
+            <div>
+              <label
+                htmlFor="backend-url-input"
+                className="block text-xs font-medium text-slate-700 dark:text-zinc-300"
+              >
+                Adres serwera backendu (dla aplikacji Android APK)
+              </label>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
+                Potrzebny tylko bez logowania kodem GitHub. Po zalogowaniu aplikacja łączy się z
+                GitHubem bezpośrednio.
               </p>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="backend-url-input"
+                type="url"
+                value={backendUrlInput}
+                onChange={(e) => {
+                  setBackendUrlInput(e.target.value);
+                  setBackendUrlMsg(null);
+                }}
+                placeholder={defaultBackendUrl || homepageUrl}
+                className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-800 dark:bg-black dark:text-zinc-100 dark:placeholder:text-zinc-600"
+              />
+              <div className="flex shrink-0 items-center gap-2">
+                {backendUrlInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveCustomApiBaseUrl('');
+                      setBackendUrlInput('');
+                      setBackendUrlMsg({
+                        type: 'ok',
+                        text: 'Przywrócono domyślny adres serwera.',
+                      });
+                      onConnected();
+                    }}
+                    className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-black dark:text-zinc-300 dark:hover:bg-zinc-900"
+                  >
+                    Domyślny
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSaveBackendUrl}
+                  className="inline-flex h-9 items-center rounded-lg bg-slate-900 px-3.5 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-slate-800 dark:bg-zinc-100 dark:text-black dark:hover:bg-white"
+                >
+                  Zapisz adres
+                </button>
+              </div>
+            </div>
+            <div className="text-xs text-slate-500 dark:text-zinc-400">
+              Aktywny backend:{' '}
+              <code className="font-mono text-slate-700 dark:text-zinc-300">
+                {activeBackendUrl || homepageUrl}
+              </code>
+            </div>
+            {backendUrlMsg && (
+              <p
+                className={`text-xs ${
+                  backendUrlMsg.type === 'err'
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {backendUrlMsg.text}
+              </p>
+            )}
+          </div>
+        </CollapsibleSection>
+      )}
+
+      {!isNativeApp && (
+        <CollapsibleSection
+          title="Jak skonfigurować logowanie GitHub na serwerze"
+          hint="Instrukcja dla osoby, która uruchamia ArtefaktHub"
+        >
+          <ol className="space-y-4 text-sm text-slate-700 dark:text-zinc-300">
+            <li className="flex gap-3">
+              <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
+                01.
+              </span>
+              <div className="space-y-1">
+                <p>
+                  Otwórz panel deweloperski GitHub i wybierz{' '}
+                  <strong className="font-medium text-slate-900 dark:text-zinc-100">
+                    New OAuth App
+                  </strong>
+                  .
+                </p>
                 <a
-                  href="https://github.com/settings/personal-access-tokens/new"
+                  href="https://github.com/settings/developers"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
                 >
-                  <span>Nowy Fine-grained token (zalecane)</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-                <a
-                  href="https://github.com/settings/tokens/new"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:underline dark:text-zinc-400"
-                >
-                  <span>lub Classic token</span>
+                  <span>github.com/settings/developers</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
               </div>
-            </div>
-          </li>
+            </li>
 
-          <li className="flex gap-3">
-            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
-              02.
-            </span>
-            <div className="space-y-1.5">
-              <p>
-                Ustaw dostęp i minimalne uprawnienia{' '}
-                <strong className="font-medium text-slate-900 dark:text-zinc-100">
-                  tylko do odczytu
-                </strong>
-                :
-              </p>
-              <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600 dark:border-zinc-800 dark:bg-black dark:text-zinc-300">
-                <div>
-                  <span className="font-medium text-slate-900 dark:text-zinc-100">
-                    Repository access:
-                  </span>{' '}
-                  All repositories (lub wybrane repozytoria z artefaktami)
+            <li className="flex gap-3">
+              <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
+                02.
+              </span>
+              <div className="min-w-0 flex-1 space-y-3">
+                <p>
+                  Wypełnij pola adresów w formularzu GitHub OAuth App (dla bieżącego środowiska Dev
+                  / podglądu lub po publikacji dla adresu Shared):
+                </p>
+
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    Homepage URL
+                  </div>
+                  <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-zinc-800 dark:bg-black">
+                    <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-800 dark:text-zinc-200">
+                      {homepageUrl}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('homepage', homepageUrl)}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                    >
+                      {copiedField === 'homepage' ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                          <span>Skopiowano</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>Kopiuj</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <span className="font-medium text-slate-900 dark:text-zinc-100">
-                    Repository permissions → Actions:
-                  </span>{' '}
-                  <code className="font-mono">Read-only</code>
+
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    Authorization callback URL
+                  </div>
+                  <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-zinc-800 dark:bg-black">
+                    <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-800 dark:text-zinc-200">
+                      {callbackUrl}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('callback', callbackUrl)}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                    >
+                      {copiedField === 'callback' ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                          <span>Skopiowano</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>Kopiuj</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <span className="font-medium text-slate-900 dark:text-zinc-100">
-                    Repository permissions → Metadata:
-                  </span>{' '}
-                  <code className="font-mono">Read-only</code> (zaznacza się automatycznie)
-                </div>
-                <div className="pt-1 text-slate-500 dark:text-zinc-400">
-                  Dla Classic tokena wystarczy zaznaczyć zakres{' '}
-                  <code className="font-mono">repo</code> (dla prywatnych i publicznych repo).
-                </div>
+
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  Wskazówka: GitHub OAuth App pozwala na jeden adres callback na aplikację. Do
+                  testów w podglądzie (Dev) podaj powyższy adres Homepage URL oraz ten sam adres z
+                  końcówką <code className="font-mono">/auth/callback</code>, a po opublikowaniu
+                  aplikacji zaktualizuj oba pola do adresu wersji Shared.
+                </p>
               </div>
-            </div>
-          </li>
+            </li>
 
-          <li className="flex gap-3">
-            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
-              03.
-            </span>
-            <div className="min-w-0 flex-1 space-y-2">
-              <p>
-                Kliknij{' '}
-                <strong className="font-medium text-slate-900 dark:text-zinc-100">
-                  Generate token
-                </strong>
-                , skopiuj wynik (<code className="font-mono text-xs">github_pat_...</code> lub{' '}
-                <code className="font-mono text-xs">ghp_...</code>) i dodaj go w AI Studio w{' '}
-                <strong className="font-medium text-slate-900 dark:text-zinc-100">
-                  Settings &gt; Secrets
-                </strong>{' '}
-                pod nazwą:
-              </p>
-              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-zinc-800 dark:bg-black">
-                <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-800 dark:text-zinc-200">
-                  GITHUB_TOKEN
-                </code>
-                <button
-                  type="button"
-                  onClick={() => void handleCopy('tokenName', 'GITHUB_TOKEN')}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
-                >
-                  {copiedField === 'tokenName' ? (
-                    <>
-                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                      <span>Skopiowano</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3 w-3" />
-                      <span>Kopiuj nazwę</span>
-                    </>
-                  )}
-                </button>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-zinc-400">
-                Po zapisaniu sekretu (i opublikowaniu wersji Shared dla aplikacji Android APK)
-                bezpośrednie pobieranie, auto-unzip oraz dostęp do prywatnych repozytoriów włączą się
-                automatycznie.
-              </p>
-            </div>
-          </li>
-        </ol>
-      </section>
-
-      {/* OAuth Setup Guide */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
-          Konfiguracja GitHub OAuth App (opcjonalnie)
-        </h2>
-        <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
-          Aby włączyć logowanie GitHub OAuth w tej aplikacji, utwórz OAuth App w ustawieniach
-          GitHub i dodaj klucze w panelu{' '}
-          <span className="font-medium text-slate-700 dark:text-zinc-200">Settings &gt; Secrets</span>{' '}
-          w AI Studio (klucze są bezpiecznie przechowywane wyłącznie po stronie serwera).
-        </p>
-
-        <ol className="mt-5 space-y-4 text-sm text-slate-700 dark:text-zinc-300">
-          <li className="flex gap-3">
-            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
-              01.
-            </span>
-            <div className="space-y-1">
-              <p>
-                Otwórz panel deweloperski GitHub i wybierz{' '}
-                <strong className="font-medium text-slate-900 dark:text-zinc-100">
-                  New OAuth App
-                </strong>
-                .
-              </p>
-              <a
-                href="https://github.com/settings/developers"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
-              >
-                <span>github.com/settings/developers</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-          </li>
-
-          <li className="flex gap-3">
-            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
-              02.
-            </span>
-            <div className="min-w-0 flex-1 space-y-3">
-              <p>
-                Wypełnij pola adresów w formularzu GitHub OAuth App (dla bieżącego środowiska Dev /
-                podglądu lub po publikacji dla adresu Shared):
-              </p>
-
+            <li className="flex gap-3">
+              <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
+                03.
+              </span>
               <div className="space-y-1.5">
-                <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                  Homepage URL
-                </div>
-                <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-zinc-800 dark:bg-black">
-                  <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-800 dark:text-zinc-200">
-                    {homepageUrl}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy('homepage', homepageUrl)}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
-                  >
-                    {copiedField === 'homepage' ? (
-                      <>
-                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                        <span>Skopiowano</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" />
-                        <span>Kopiuj</span>
-                      </>
-                    )}
-                  </button>
+                <p>
+                  Dodaj zmienne środowiskowe w AI Studio w{' '}
+                  <strong className="font-medium text-slate-900 dark:text-zinc-100">
+                    Settings &gt; Secrets
+                  </strong>
+                  :
+                </p>
+                <div className="space-y-1 font-mono text-xs text-slate-600 dark:text-zinc-400">
+                  <div>GITHUB_CLIENT_ID — Client ID z GitHub OAuth App</div>
+                  <div>GITHUB_CLIENT_SECRET — Client Secret z GitHub OAuth App</div>
                 </div>
               </div>
+            </li>
+          </ol>
+        </CollapsibleSection>
+      )}
 
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                  Authorization callback URL
-                </div>
-                <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-zinc-800 dark:bg-black">
-                  <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-800 dark:text-zinc-200">
-                    {callbackUrl}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy('callback', callbackUrl)}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
-                  >
-                    {copiedField === 'callback' ? (
-                      <>
-                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                        <span>Skopiowano</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" />
-                        <span>Kopiuj</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <p className="text-xs text-slate-500 dark:text-zinc-400">
-                Wskazówka: GitHub OAuth App pozwala na jeden adres callback na aplikację. Do testów
-                w podglądzie (Dev) podaj powyższy adres Homepage URL oraz ten sam adres z końcówką{' '}
-                <code className="font-mono">/auth/callback</code>, a po opublikowaniu aplikacji
-                zaktualizuj oba pola do adresu wersji Shared.
-              </p>
-            </div>
-          </li>
-
-          <li className="flex gap-3">
-            <span className="font-mono text-xs font-medium text-slate-400 tabular-nums dark:text-zinc-500">
-              03.
-            </span>
-            <div className="space-y-1.5">
-              <p>
-                Dodaj zmienne środowiskowe w AI Studio w{' '}
-                <strong className="font-medium text-slate-900 dark:text-zinc-100">
-                  Settings &gt; Secrets
-                </strong>
-                :
-              </p>
-              <div className="space-y-1 font-mono text-xs text-slate-600 dark:text-zinc-400">
-                <div>GITHUB_CLIENT_ID — Client ID z GitHub OAuth App</div>
-                <div>GITHUB_CLIENT_SECRET — Client Secret z GitHub OAuth App</div>
-              </div>
-              <p className="pt-1 text-xs text-slate-500 dark:text-zinc-400">
-                Alternatywnie możesz ustawić serwerowy token <code className="font-mono">GITHUB_TOKEN</code>{' '}
-                w Secrets, aby automatycznie włączyć bezpośrednie pobieranie artefaktów.
-              </p>
-            </div>
-          </li>
-        </ol>
-      </section>
+      {!isNativeApp && (
+        <CollapsibleSection
+          title="Token serwera (GITHUB_TOKEN)"
+          hint={authStatus?.serverTokenConfigured ? 'Ustawiony' : 'Opcjonalny'}
+        >
+          <div className="space-y-3 text-sm text-slate-600 dark:text-zinc-300">
+            <p>
+              Pozwala odwiedzającym pobierać artefakty z repozytoriów publicznych bez logowania i
+              podnosi limit zapytań do 5000 na godzinę. Do repozytoriów prywatnych serwer nigdy go
+              nie użyje: wymagają one zalogowania się na własne konto.
+            </p>
+            <p>
+              Wystarczy token z dostępem{' '}
+              <strong className="font-medium text-slate-900 dark:text-zinc-100">
+                Public repositories (read-only)
+              </strong>
+              . Zapisz go w sekretach serwera pod nazwą{' '}
+              <code className="font-mono text-xs">GITHUB_TOKEN</code>.
+            </p>
+            <a
+              href="https://github.com/settings/personal-access-tokens/new"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+            >
+              <span>Utwórz token na GitHub</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+        </CollapsibleSection>
+      )}
     </div>
   );
 }

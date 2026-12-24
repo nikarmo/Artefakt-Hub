@@ -1,0 +1,156 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  BatchArtifactsResponse,
+  RateLimitInfo,
+  RepoArtifactsResult,
+  TrackedRepo,
+} from '../types/github';
+import { MAX_REPOS_PER_BATCH } from '../shared/github';
+import { apiUrl, isNativeCapacitorApp } from '../lib/apiBase';
+import {
+  clearCachedResults,
+  isNetworkFailure,
+  loadCachedResults,
+  mergeResults,
+  saveCachedResults,
+} from '../lib/artifactResults';
+import { fetchBatchArtifactsDirect } from '../lib/directGithubClient';
+
+const AUTO_REFRESH_MS = 5 * 60 * 1000;
+const NO_LIMIT_INFO: RateLimitInfo = { remaining: null, limit: null, resetAt: null };
+
+async function fetchFromBackend(repoNames: string[]): Promise<BatchArtifactsResponse> {
+  const merged: BatchArtifactsResponse = {
+    results: [],
+    rateLimit: NO_LIMIT_INFO,
+    authenticated: false,
+  };
+  for (let i = 0; i < repoNames.length; i += MAX_REPOS_PER_BATCH) {
+    const query = encodeURIComponent(repoNames.slice(i, i + MAX_REPOS_PER_BATCH).join(','));
+    const resp = await fetch(apiUrl(`/api/github/artifacts?repos=${query}`), {
+      credentials: 'include',
+    });
+    const contentType = resp.headers.get('content-type') || '';
+    if (!resp.ok || !contentType.toLowerCase().includes('application/json')) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const data = (await resp.json()) as BatchArtifactsResponse;
+    merged.results.push(...data.results);
+    merged.rateLimit = data.rateLimit;
+    merged.authenticated = data.authenticated;
+  }
+  return merged;
+}
+
+interface UseArtifactsOptions {
+  trackedRepos: TrackedRepo[];
+  /** Session check finished. */
+  ready: boolean;
+  /** Changes when somebody signs in or out. */
+  accountKey: string;
+  deviceSignedIn: boolean;
+  backendCanDownload: boolean;
+}
+
+export function useArtifacts({
+  trackedRepos,
+  ready,
+  accountKey,
+  deviceSignedIn,
+  backendCanDownload,
+}: UseArtifactsOptions) {
+  const [cached] = useState(loadCachedResults);
+  const [results, setResults] = useState<RepoArtifactsResult[]>(cached?.results ?? []);
+  /** When the visible data was last confirmed by GitHub. */
+  const [updatedAt, setUpdatedAt] = useState<number | null>(cached?.savedAt ?? null);
+  const [stale, setStale] = useState(Boolean(cached));
+  const [rateLimit, setRateLimit] = useState<RateLimitInfo>(NO_LIMIT_INFO);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshCount, setRefreshCount] = useState(0);
+
+  const requestId = useRef(0);
+  const lastAttempt = useRef(0);
+  const visibleResults = useRef(results);
+
+  const refresh = useCallback(() => setRefreshCount((count) => count + 1), []);
+
+  const forgetResults = useCallback(() => {
+    requestId.current += 1;
+    clearCachedResults();
+    visibleResults.current = [];
+    setResults([]);
+    setUpdatedAt(null);
+    setStale(false);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const id = ++requestId.current;
+    const isCurrent = () => id === requestId.current;
+
+    const load = async () => {
+      const repoNames = trackedRepos.map((repo) => repo.fullName);
+      if (repoNames.length === 0) {
+        visibleResults.current = [];
+        setResults([]);
+        setError(null);
+        setLoading(false);
+        clearCachedResults();
+        return;
+      }
+
+      lastAttempt.current = Date.now();
+      setLoading(true);
+      setError(null);
+
+      let notice: string | null = null;
+      let data: BatchArtifactsResponse | null = null;
+      if (!deviceSignedIn && !(isNativeCapacitorApp() && !backendCanDownload)) {
+        data = await fetchFromBackend(repoNames).catch(() => null);
+        if (!data && !isNativeCapacitorApp()) {
+          notice = 'Backend serwera jest niedostępny. Dane pochodzą z publicznego api.github.com.';
+        }
+      }
+      data ??= await fetchBatchArtifactsDirect(repoNames);
+      // A newer request (or sign-out) replaced this one: its answer must not win.
+      if (!isCurrent()) return;
+
+      const merged = mergeResults(visibleResults.current, data.results);
+      const allFailed = data.results.every(isNetworkFailure);
+      visibleResults.current = merged;
+      setResults(merged);
+      setRateLimit(data.rateLimit);
+      setLoading(false);
+      setStale(allFailed);
+      if (allFailed) {
+        setError('Nie udało się połączyć z GitHub. Spróbuj odświeżyć za chwilę.');
+        return;
+      }
+      setError(notice);
+      setUpdatedAt(Date.now());
+      saveCachedResults({ savedAt: Date.now(), results: merged });
+    };
+
+    // Several changes in a row (sign-in plus refresh) end up as one request.
+    const timer = window.setTimeout(() => void load(), 50);
+    return () => window.clearTimeout(timer);
+  }, [ready, trackedRepos, accountKey, deviceSignedIn, backendCanDownload, refreshCount]);
+
+  // Coming back to the app or going online refreshes data older than a few minutes.
+  useEffect(() => {
+    const refreshIfOld = () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      if (Date.now() - lastAttempt.current > AUTO_REFRESH_MS) refresh();
+    };
+    document.addEventListener('visibilitychange', refreshIfOld);
+    window.addEventListener('online', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshIfOld);
+      window.removeEventListener('online', refresh);
+    };
+  }, [refresh]);
+
+  return { results, updatedAt, stale, rateLimit, loading, error, refresh, forgetResults };
+}

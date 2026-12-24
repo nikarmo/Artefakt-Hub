@@ -3,25 +3,7 @@ import type { TrackedRepo } from '../types/github';
 const TRACKED_REPOS_KEY = 'artefakthub_tracked_repos_v1';
 const INITIALIZED_KEY = 'artefakthub_initialized_v1';
 const THEME_KEY = 'artefakthub_theme_v1';
-const AUTO_UNZIP_KEY = 'artefakthub_auto_unzip_v1';
-
-export function loadAutoUnzip(): boolean {
-  try {
-    const stored = window.localStorage.getItem(AUTO_UNZIP_KEY);
-    if (stored === '0' || stored === 'false') return false;
-    return true;
-  } catch {
-    return true;
-  }
-}
-
-export function saveAutoUnzip(enabled: boolean): void {
-  try {
-    window.localStorage.setItem(AUTO_UNZIP_KEY, enabled ? '1' : '0');
-  } catch {
-    // Ignore storage errors
-  }
-}
+const NOTIFICATIONS_KEY = 'artefakthub_notifications_v1';
 
 export const STARTER_REPOS: TrackedRepo[] = [
   {
@@ -61,9 +43,10 @@ export function loadTrackedRepos(): TrackedRepo[] {
     if (raw) {
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed)) {
-        return parsed.filter(
-          (item): item is TrackedRepo =>
-            Boolean(item && typeof item === 'object' && typeof (item as TrackedRepo).fullName === 'string'),
+        return parsed.filter((item): item is TrackedRepo =>
+          Boolean(
+            item && typeof item === 'object' && typeof (item as TrackedRepo).fullName === 'string',
+          ),
         );
       }
     }
@@ -101,6 +84,22 @@ export function loadTheme(): 'light' | 'dark' {
 export function saveTheme(theme: 'light' | 'dark'): void {
   try {
     window.localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadNotificationsEnabled(): boolean {
+  try {
+    return window.localStorage.getItem(NOTIFICATIONS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveNotificationsEnabled(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(NOTIFICATIONS_KEY, enabled ? '1' : '0');
   } catch {
     // Ignore storage errors
   }

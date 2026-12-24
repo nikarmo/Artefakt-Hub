@@ -77,7 +77,11 @@ export function PWAInstallButton({ variant = 'compact' }: PWAInstallButtonProps)
               </div>
               <ol className="mt-3 space-y-2 text-sm text-slate-600 dark:text-zinc-300">
                 <li>
-                  1. Stuknij przycisk <strong className="font-medium text-slate-900 dark:text-zinc-100">Udostępnij</strong> na pasku Safari.
+                  1. Stuknij przycisk{' '}
+                  <strong className="font-medium text-slate-900 dark:text-zinc-100">
+                    Udostępnij
+                  </strong>{' '}
+                  na pasku Safari.
                 </li>
                 <li>
                   2. Przewiń listę i wybierz{' '}

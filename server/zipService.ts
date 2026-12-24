@@ -3,6 +3,13 @@ import path from 'node:path';
 import type express from 'express';
 import yauzl from 'yauzl';
 import type { ArtifactZipEntry } from '../src/types/github.ts';
+import {
+  extractBasename,
+  isInstallerFile,
+  isSafeZipEntryPath,
+  sanitizeExtractedFilename,
+  sortZipEntries,
+} from '../src/shared/zipRules.ts';
 
 export const MAX_ZIP_BUFFER_BYTES = 150 * 1024 * 1024; // 150 MB compressed cap
 export const MAX_UNCOMPRESSED_ENTRY_BYTES = 300 * 1024 * 1024; // 300 MB per extracted file
@@ -22,26 +29,6 @@ const globalZipStore = globalThis as typeof globalThis & {
 };
 
 const zipCache = (globalZipStore.__artifactZipCache ??= new Map());
-
-const INSTALLER_EXT_RE =
-  /\.(apk|aab|ipa|exe|msi|dmg|pkg|appimage|deb|rpm|flatpak|snap|msix)$/i;
-
-export function isInstallerFile(fileName: string): boolean {
-  return INSTALLER_EXT_RE.test(fileName);
-}
-
-export function isSafeZipEntryPath(entryPath: string): boolean {
-  if (!entryPath || entryPath.includes('\0')) return false;
-  if (entryPath.startsWith('/') || entryPath.startsWith('\\')) return false;
-  const segments = entryPath.split(/[\\/]/);
-  return !segments.some((seg) => seg === '..');
-}
-
-export function sanitizeExtractedFilename(entryPath: string): string {
-  const base = path.posix.basename(entryPath.replace(/\\/g, '/'));
-  const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '');
-  return cleaned.slice(0, 140) || 'artifact-file';
-}
 
 export function getContentTypeForFile(fileName: string): string {
   const ext = path.extname(fileName).toLowerCase();
@@ -184,26 +171,6 @@ export async function readResponseToBoundedBuffer(
   return { ok: true, buffer: Buffer.concat(chunks) };
 }
 
-export function pickAutoUnzipEntry(entries: ArtifactZipEntry[]): ArtifactZipEntry | null {
-  if (entries.length === 0) return null;
-  if (entries.length === 1) return entries[0];
-
-  const installers = entries.filter((e) => e.isInstaller);
-  if (installers.length === 1) {
-    return installers[0];
-  }
-
-  // If multiple APKs exist (e.g. split ABIs + universal), prefer universal/release if unambiguous
-  if (installers.length > 1) {
-    const universal = installers.filter((e) => /universal/i.test(e.fileName));
-    if (universal.length === 1) {
-      return universal[0];
-    }
-  }
-
-  return null;
-}
-
 export function inspectZipBuffer(buffer: Buffer): Promise<{
   entries: ArtifactZipEntry[];
   truncated: boolean;
@@ -228,12 +195,12 @@ export function inspectZipBuffer(buffer: Buffer): Promise<{
         if (entries.length >= MAX_ZIP_ENTRIES) {
           truncated = true;
           zipfile.close();
-          resolve({ entries, truncated });
+          resolve({ entries: sortZipEntries(entries), truncated });
           return;
         }
 
         if (isSafeZipEntryPath(entry.fileName)) {
-          const fileName = path.posix.basename(entry.fileName.replace(/\\/g, '/'));
+          const fileName = extractBasename(entry.fileName);
           entries.push({
             path: entry.fileName,
             fileName,
@@ -247,11 +214,7 @@ export function inspectZipBuffer(buffer: Buffer): Promise<{
       });
 
       zipfile.on('end', () => {
-        // Sort installers first, then largest files first
-        entries.sort((a, b) => {
-          if (a.isInstaller !== b.isInstaller) return a.isInstaller ? -1 : 1;
-          return b.uncompressedSize - a.uncompressedSize;
-        });
+        sortZipEntries(entries);
         resolve({ entries, truncated });
       });
 
@@ -303,7 +266,11 @@ export function streamZipEntryToResponse(
         zipfile.openReadStream(entry, (streamErr, readStream) => {
           if (streamErr || !readStream) {
             zipfile.close();
-            resolve({ ok: false, status: 500, error: 'Nie udało się rozpakować pliku z archiwum.' });
+            resolve({
+              ok: false,
+              status: 500,
+              error: 'Nie udało się rozpakować pliku z archiwum.',
+            });
             return;
           }
 
@@ -325,12 +292,16 @@ export function streamZipEntryToResponse(
             }
           });
 
+          // Client went away: stop inflating.
+          res.on('close', () => readStream.destroy());
+
           readStream.on('error', () => {
             zipfile.close();
             if (!res.headersSent) {
               resolve({ ok: false, status: 500, error: 'Błąd podczas rozpakowywania strumienia.' });
             } else {
-              res.end();
+              // Headers are out: drop the connection so the file is not mistaken for a complete one.
+              res.destroy();
               resolve({ ok: true });
             }
           });

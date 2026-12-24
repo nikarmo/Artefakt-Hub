@@ -72,6 +72,16 @@ export function getExpiryInfo(
     };
   }
 
+  // Release assets have no expiry date.
+  if (!expiresAt) {
+    return {
+      status: 'ready',
+      statusLabel: 'Wydanie',
+      detailLabel: 'Nie wygasa',
+      daysLeft: Number.POSITIVE_INFINITY,
+    };
+  }
+
   const expiryMs = new Date(expiresAt).getTime();
   if (Number.isNaN(expiryMs)) {
     return {

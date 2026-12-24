@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest';
+import {
+  fetchRepoFiles,
+  inferArtifactPlatform,
+  type GitHubJsonFetcher,
+} from '../src/shared/github.ts';
+import { isSafeZipEntryPath, pickAutoUnzipEntry } from '../src/shared/zipRules.ts';
+
+const entry = (path: string, isInstaller = false) => ({
+  path,
+  fileName: path,
+  uncompressedSize: 1,
+  compressedSize: 1,
+  isInstaller,
+});
+
+const artifact = (id: number) => ({
+  id,
+  name: `app-${id}`,
+  size_in_bytes: 1,
+  expired: false,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  expires_at: '2026-04-01T00:00:00Z',
+});
+
+describe('inferArtifactPlatform', () => {
+  it.each([
+    ['app_android', 'android'],
+    ['ArtefaktHub-android-v1.5.0-b12', 'android'],
+    ['release_windows', 'windows'],
+    ['Setup.exe', 'windows'],
+    ['tool-x86_64-apple-darwin', 'macos'],
+    ['app_1.0_amd64.deb', 'linux'],
+    ['web-dist', 'web'],
+    ['darwin-tools', 'macos'],
+    ['coverage', 'other'],
+  ])('%s -> %s', (name, platform) => {
+    expect(inferArtifactPlatform(name).platform).toBe(platform);
+  });
+});
+
+describe('zip rules', () => {
+  it('rejects paths that leave the target folder', () => {
+    expect(isSafeZipEntryPath('out/app.apk')).toBe(true);
+    expect(isSafeZipEntryPath('../app.apk')).toBe(false);
+    expect(isSafeZipEntryPath('a\\..\\b')).toBe(false);
+    expect(isSafeZipEntryPath('/etc/passwd')).toBe(false);
+  });
+
+  it('extracts automatically only when the choice is clear', () => {
+    expect(pickAutoUnzipEntry([])).toBeNull();
+    expect(pickAutoUnzipEntry([entry('a.txt')])?.path).toBe('a.txt');
+    expect(pickAutoUnzipEntry([entry('a.txt'), entry('b.apk', true)])?.path).toBe('b.apk');
+    expect(pickAutoUnzipEntry([entry('arm.apk', true), entry('x86.apk', true)])).toBeNull();
+    expect(pickAutoUnzipEntry([entry('arm.apk', true), entry('universal.apk', true)])?.path).toBe(
+      'universal.apk',
+    );
+  });
+});
+
+describe('fetchRepoFiles', () => {
+  const total = 450;
+  const fetcher: GitHubJsonFetcher = async (path) => {
+    const page = Number(new URLSearchParams(path.split('?')[1]).get('page') ?? 1);
+    if (path.includes('/releases')) {
+      return {
+        status: 200,
+        headers: {},
+        data: [
+          {
+            tag_name: 'v1',
+            html_url: 'https://github.com/o/r/releases/v1',
+            assets: [
+              {
+                id: 7,
+                name: 'app.apk',
+                size: 5,
+                created_at: '2026-01-01T00:00:00Z',
+                updated_at: '2026-01-01T00:00:00Z',
+                browser_download_url: 'https://github.com/o/r/releases/download/v1/app.apk',
+              },
+            ],
+          },
+          { tag_name: 'v2', html_url: '', draft: true, assets: [] },
+        ],
+      };
+    }
+    return {
+      status: 200,
+      headers: {},
+      data: {
+        total_count: total,
+        artifacts: Array.from({ length: 100 }, (_, i) => artifact((page - 1) * 100 + i + 1)),
+      },
+    };
+  };
+
+  it('pages artifacts, adds releases and reports what was left out', async () => {
+    const { result } = await fetchRepoFiles('o', 'r', fetcher, false);
+    expect(result.artifacts.filter((a) => a.source === 'actions')).toHaveLength(300);
+    expect(result.artifacts.filter((a) => a.source === 'release')).toHaveLength(1);
+    expect(result.hiddenCount).toBe(150);
+  });
+
+  it('keeps artifacts when releases fail', async () => {
+    const { result } = await fetchRepoFiles(
+      'o',
+      'r',
+      async (path) => {
+        if (path.includes('/releases')) throw new Error('offline');
+        return { status: 200, headers: {}, data: { total_count: 1, artifacts: [artifact(1)] } };
+      },
+      false,
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.artifacts).toHaveLength(1);
+  });
+});
