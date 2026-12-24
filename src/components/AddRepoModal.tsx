@@ -282,7 +282,7 @@ export function AddRepoModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-[2px] sm:items-center sm:p-4 landscape-compact:items-center landscape-compact:p-2"
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-repo-modal-title"
@@ -290,20 +290,20 @@ export function AddRepoModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="max-h-[90vh] w-full overflow-y-auto rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-xl sm:max-w-2xl sm:rounded-xl sm:pb-0 dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="mx-auto mt-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-zinc-700" />
+      <div className="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-xl sm:max-w-2xl sm:rounded-xl sm:pb-0 landscape-compact:max-h-[94dvh] landscape-compact:rounded-xl landscape-compact:pb-0 dark:border-zinc-800 dark:bg-zinc-950">
+        <div className="mx-auto mt-3 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden landscape-compact:hidden dark:bg-zinc-700" />
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-zinc-800/90">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-6 py-4 landscape-compact:px-4 landscape-compact:py-2.5 dark:border-zinc-800/90">
           <h2
             id="add-repo-modal-title"
-            className="text-base font-semibold text-slate-900 dark:text-zinc-100"
+            className="text-base font-semibold text-slate-900 landscape-compact:text-sm dark:text-zinc-100"
           >
             Dodaj aplikacje z GitHub Actions
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 landscape-compact:h-8 landscape-compact:w-8 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
             aria-label="Zamknij okno"
           >
             <X className="h-4 w-4" />
@@ -311,8 +311,8 @@ export function AddRepoModal({
         </div>
 
         {/* Mode Switch */}
-        <div className="border-b border-slate-200 px-6 py-3 dark:border-zinc-800/90">
-          <div className="inline-flex rounded-lg bg-slate-100 p-1 dark:bg-black dark:border dark:border-zinc-800">
+        <div className="shrink-0 border-b border-slate-200 px-6 py-3 landscape-compact:px-4 landscape-compact:py-2 dark:border-zinc-800/90">
+          <div className="inline-flex max-w-full overflow-x-auto rounded-lg bg-slate-100 p-1 dark:border dark:border-zinc-800 dark:bg-black">
             <button
               type="button"
               onClick={() => setTab('single')}
@@ -339,7 +339,7 @@ export function AddRepoModal({
         </div>
 
         {/* Body */}
-        <div className="p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-6 landscape-compact:p-4">
           {tab === 'single' ? (
             <div className="space-y-5">
               <form
@@ -478,7 +478,7 @@ export function AddRepoModal({
                 </div>
               )}
 
-              <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200 dark:border-zinc-800/90">
+              <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200 landscape-compact:max-h-[38dvh] dark:border-zinc-800/90">
                 {importLoading ? (
                   <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500 dark:text-zinc-400">
                     <Loader2 className="h-4 w-4 animate-spin" />

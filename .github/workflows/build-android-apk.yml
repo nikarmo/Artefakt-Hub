@@ -251,9 +251,12 @@ jobs:
           cat <<EOF > "$MAIN_ACTIVITY"
           ${PKG_LINE}
 
+          import android.content.res.Configuration;
           import android.graphics.Color;
+          import android.os.Build;
           import android.os.Bundle;
           import android.view.View;
+          import android.view.WindowManager;
           import androidx.activity.EdgeToEdge;
           import androidx.core.graphics.Insets;
           import androidx.core.view.ViewCompat;
@@ -268,6 +271,16 @@ jobs:
                   EdgeToEdge.enable(this);
                   getWindow().getDecorView().setBackgroundColor(Color.BLACK);
 
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                      getWindow().setAttributes(lp);
+                  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      getWindow().setAttributes(lp);
+                  }
+
                   View contentView = findViewById(android.R.id.content);
                   ViewCompat.setOnApplyWindowInsetsListener(contentView, (view, windowInsets) -> {
                       Insets systemBars = windowInsets.getInsets(
@@ -280,6 +293,15 @@ jobs:
                       return WindowInsetsCompat.CONSUMED;
                   });
                   ViewCompat.requestApplyInsets(contentView);
+              }
+
+              @Override
+              public void onConfigurationChanged(Configuration newConfig) {
+                  super.onConfigurationChanged(newConfig);
+                  View contentView = findViewById(android.R.id.content);
+                  if (contentView != null) {
+                      ViewCompat.requestApplyInsets(contentView);
+                  }
               }
           }
           EOF

@@ -161,8 +161,8 @@ export function ArtifactTable({
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-zinc-800/90 dark:bg-zinc-950">
-      {/* Mobile Touch List (< md) */}
-      <ul className="divide-y divide-slate-200 md:hidden dark:divide-zinc-800/90">
+      {/* Touch-Friendly Responsive List (mobile portrait, phone landscape & tablet < lg) */}
+      <ul className="divide-y divide-slate-200 lg:hidden landscape-compact:block dark:divide-zinc-800/90">
         {artifacts.map((artifact) => {
           const expiry = getExpiryInfo(artifact.expiresAt, artifact.expired);
           const safeRunUrl = isSafeHttpsUrl(artifact.githubRunUrl) ? artifact.githubRunUrl : '#';
@@ -179,59 +179,67 @@ export function ArtifactTable({
                 : 'text-red-700 dark:text-red-400';
 
           return (
-            <li key={`m-${artifact.repoFullName}-${artifact.id}`} className="p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
+            <li
+              key={`m-${artifact.repoFullName}-${artifact.id}`}
+              className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:py-3.5"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-3 sm:items-baseline sm:justify-start sm:gap-2">
                   <div
-                    className={`truncate text-sm font-semibold ${
+                    className={`min-w-0 truncate text-sm font-semibold ${
                       expiry.status === 'expired'
                         ? 'text-slate-400 line-through dark:text-zinc-600'
                         : 'text-slate-900 dark:text-zinc-100'
                     }`}
+                    title={artifact.name}
                   >
                     {artifact.name}
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-zinc-400">
-                    <button
-                      type="button"
-                      onClick={() => onSelectRepo(artifact.repoFullName)}
-                      className="font-mono font-medium text-slate-700 dark:text-zinc-300"
-                    >
-                      {artifact.repoFullName}
-                    </button>
-                    <span aria-hidden="true">·</span>
-                    <span>{getPlatformLabel(artifact.platform)}</span>
-                    {artifact.headBranch && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{artifact.headBranch}</span>
-                      </>
-                    )}
-                    {shortSha && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">{shortSha}</span>
-                      </>
-                    )}
-                  </div>
+                  <span className="shrink-0 font-mono text-xs font-medium text-slate-700 tabular-nums dark:text-zinc-300">
+                    {formatBytes(artifact.sizeInBytes)}
+                  </span>
                 </div>
-                <span className="shrink-0 font-mono text-xs font-medium text-slate-700 tabular-nums dark:text-zinc-300">
-                  {formatBytes(artifact.sizeInBytes)}
-                </span>
+
+                <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-zinc-400">
+                  <button
+                    type="button"
+                    onClick={() => onSelectRepo(artifact.repoFullName)}
+                    className="font-mono font-medium text-slate-700 hover:text-blue-600 dark:text-zinc-300 dark:hover:text-blue-400"
+                  >
+                    {artifact.repoFullName}
+                  </button>
+                  <span aria-hidden="true">·</span>
+                  <span>{getPlatformLabel(artifact.platform)}</span>
+                  {artifact.headBranch && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono">{artifact.headBranch}</span>
+                    </>
+                  )}
+                  {shortSha && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">{shortSha}</span>
+                    </>
+                  )}
+                </div>
+
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs sm:justify-start">
+                  <span className={`font-medium ${statusColorClass}`}>
+                    {expiry.statusLabel} · {expiry.detailLabel}
+                  </span>
+                  <span className="hidden text-slate-300 sm:inline dark:text-zinc-700" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-slate-400 tabular-nums dark:text-zinc-500">
+                    {formatRelativeTime(artifact.createdAt)}
+                  </span>
+                </div>
               </div>
 
-              <div className="mt-2 flex items-center justify-between text-xs">
-                <span className={`font-medium ${statusColorClass}`}>
-                  {expiry.statusLabel} · {expiry.detailLabel}
-                </span>
-                <span className="text-slate-400 tabular-nums dark:text-zinc-500">
-                  {formatRelativeTime(artifact.createdAt)}
-                </span>
-              </div>
-
-              <div className="mt-3 flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2 sm:gap-1.5">
                 {expiry.status === 'expired' ? (
-                  <span className="flex min-h-[44px] flex-1 items-center justify-center rounded-lg border border-slate-200 text-xs font-medium text-slate-400 dark:border-zinc-800 dark:text-zinc-600">
+                  <span className="flex min-h-[44px] flex-1 items-center justify-center rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-400 sm:min-h-[40px] sm:flex-initial dark:border-zinc-800 dark:text-zinc-600">
                     Archiwum wygasło
                   </span>
                 ) : canDirectDownload ? (
@@ -240,7 +248,7 @@ export function ArtifactTable({
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleDownloadClick(artifact)}
-                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3.5 text-xs font-medium whitespace-nowrap text-white active:scale-[0.99] transition-transform hover:bg-blue-700 disabled:opacity-60"
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3.5 text-xs font-medium whitespace-nowrap text-white active:scale-[0.99] transition-transform hover:bg-blue-700 disabled:opacity-60 sm:min-h-[40px] sm:flex-initial"
                     >
                       {isBusy ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -251,7 +259,7 @@ export function ArtifactTable({
                         {isBusy
                           ? 'Rozpakowywanie...'
                           : autoUnzip
-                            ? 'Pobierz (rozpakuj)'
+                            ? 'Pobierz'
                             : 'Pobierz ZIP'}
                       </span>
                     </button>
@@ -260,7 +268,7 @@ export function ArtifactTable({
                         type="button"
                         disabled={isSharing}
                         onClick={() => void handleShareClick(artifact)}
-                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
+                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 sm:min-h-[40px] sm:min-w-[40px] dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
                         title="Wyślij przez QuickShare / Udostępnij"
                         aria-label="Udostępnij plik"
                       >
@@ -274,7 +282,7 @@ export function ArtifactTable({
                     <button
                       type="button"
                       onClick={() => onInspectContents(artifact)}
-                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
+                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-[40px] sm:min-w-[40px] dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
                       title="Pokaż pliki wewnątrz archiwum"
                       aria-label="Pokaż zawartość archiwum"
                     >
@@ -286,7 +294,7 @@ export function ArtifactTable({
                     href={safeRunUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-slate-900 px-3.5 text-xs font-medium whitespace-nowrap text-white active:scale-[0.99] transition-transform hover:bg-slate-800 dark:bg-zinc-100 dark:text-black dark:hover:bg-white"
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-slate-900 px-3.5 text-xs font-medium whitespace-nowrap text-white active:scale-[0.99] transition-transform hover:bg-slate-800 sm:min-h-[40px] sm:flex-initial dark:bg-zinc-100 dark:text-black dark:hover:bg-white"
                   >
                     <ExternalLink className="h-4 w-4" />
                     <span>Pobierz na GitHub</span>
@@ -296,7 +304,7 @@ export function ArtifactTable({
                 <button
                   type="button"
                   onClick={() => void handleCopyLink(artifact)}
-                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
+                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-[40px] sm:min-w-[40px] sm:px-2.5 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
                   aria-label="Kopiuj link"
                 >
                   {isCopied ? (
@@ -311,8 +319,8 @@ export function ArtifactTable({
         })}
       </ul>
 
-      {/* Desktop High-Density Table (>= md) */}
-      <div className="hidden overflow-x-auto md:block">
+      {/* Desktop High-Density Table (>= lg and non-compact landscape) */}
+      <div className="hidden overflow-x-auto lg:block landscape-compact:hidden">
         <table className="w-full border-collapse text-left">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 dark:border-zinc-800/90 dark:bg-black dark:text-zinc-400">

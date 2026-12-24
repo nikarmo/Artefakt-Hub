@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant landscape-compact (@media (orientation: landscape) and (max-height: 540px));
 
 @theme {
   --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
@@ -11,6 +12,12 @@
   html {
     font-family: var(--font-sans);
     color-scheme: light;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    overscroll-behavior-x: none;
   }
 
   html.dark {

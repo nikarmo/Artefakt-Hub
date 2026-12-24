@@ -151,7 +151,7 @@ export function ArtifactContentsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-[2px] sm:items-center sm:p-4 landscape-compact:items-center landscape-compact:p-2"
       role="dialog"
       aria-modal="true"
       aria-labelledby="artifact-contents-title"
@@ -159,15 +159,15 @@ export function ArtifactContentsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[88vh] w-full flex-col rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-xl sm:max-w-2xl sm:rounded-xl sm:pb-0 dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="mx-auto mt-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-zinc-700" />
+      <div className="flex max-h-[90dvh] w-full flex-col rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-xl sm:max-w-2xl sm:rounded-xl sm:pb-0 landscape-compact:max-h-[94dvh] landscape-compact:rounded-xl landscape-compact:pb-0 dark:border-zinc-800 dark:bg-zinc-950">
+        <div className="mx-auto mt-3 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden landscape-compact:hidden dark:bg-zinc-700" />
 
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-zinc-800/90">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 landscape-compact:px-4 landscape-compact:py-2.5 dark:border-zinc-800/90">
           <div className="min-w-0 flex-1">
             <h2
               id="artifact-contents-title"
-              className="truncate text-base font-semibold text-slate-900 dark:text-zinc-100"
+              className="truncate text-base font-semibold text-slate-900 landscape-compact:text-sm dark:text-zinc-100"
             >
               Zawartość: {artifact.name}
             </h2>
@@ -178,7 +178,7 @@ export function ArtifactContentsModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 landscape-compact:h-8 landscape-compact:w-8 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
             aria-label="Zamknij podgląd zawartości"
           >
             <X className="h-4 w-4" />
@@ -186,7 +186,7 @@ export function ArtifactContentsModal({
         </div>
 
         {/* Body */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 landscape-compact:p-3.5">
           {loading ? (
             <div className="flex flex-col items-center justify-center gap-2.5 py-12 text-center">
               <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
@@ -320,7 +320,7 @@ export function ArtifactContentsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-5 py-3.5 dark:border-zinc-800/90">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-5 py-3.5 landscape-compact:px-4 landscape-compact:py-2.5 dark:border-zinc-800/90">
           <button
             type="button"
             disabled={Boolean(busyPath)}
