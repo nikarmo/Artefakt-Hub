@@ -1,3 +1,4 @@
+import { findAndroidCompanion } from '../shared/companion';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type {
   BatchArtifactsResponse,
@@ -144,4 +145,8 @@ export async function fetchBatchArtifactsDirect(
   }
 
   return { results, rateLimit, authenticated };
+}
+
+export function findAndroidCompanionDirect(owner: string, repo: string) {
+  return findAndroidCompanion(owner, repo, githubGetJson);
 }

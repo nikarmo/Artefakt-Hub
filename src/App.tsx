@@ -23,6 +23,7 @@ import {
 } from './lib/folderUnzip';
 import { isNativeCapacitorApp } from './lib/apiBase';
 import { ArtefaktNative } from './lib/nativeBridge';
+import { useAndroidCompanion } from './hooks/useAndroidCompanion';
 import { useAppUpdates } from './hooks/useAppUpdates';
 import { useArtifacts } from './hooks/useArtifacts';
 import { useBuildNotifications } from './hooks/useBuildNotifications';
@@ -30,6 +31,7 @@ import { useDownloads } from './hooks/useDownloads';
 import { useGitHubSession } from './hooks/useGitHubSession';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { AddRepoModal } from './components/AddRepoModal';
+import { AndroidCompanionHint } from './components/AndroidCompanionHint';
 import { AppsGroupedView } from './components/AppsGroupedView';
 import { ArtifactContentsModal } from './components/ArtifactContentsModal';
 import { ArtifactsToolbar } from './components/ArtifactsToolbar';
@@ -210,6 +212,10 @@ export default function App() {
 
   const handleAddRepos = (newRepos: TrackedRepo[]) => {
     setTrackedRepos((prev) => addTrackedRepos(prev, newRepos));
+    // Open the new repository right away, so its files (or a hint) are in sight.
+    if (activeSection === 'releases' && newRepos.length === 1) {
+      setSelectedRepoFilter(newRepos[0].fullName);
+    }
     showToast(
       newRepos.length === 1
         ? `Dodano repozytorium ${newRepos[0].fullName}`
@@ -312,6 +318,36 @@ export default function App() {
   const isInSelectedRepo = (item: ArtifactItem) =>
     !selectedRepoFilter || item.repoFullName.toLowerCase() === selectedRepoFilter.toLowerCase();
   const selectedRepo = trackedRepos.find((repo) => repo.fullName === selectedRepoFilter);
+  const selectedResult = selectedRepo && resultsByRepo.get(selectedRepo.fullName.toLowerCase());
+  const lacksApk =
+    activeSection === 'releases' &&
+    !loading &&
+    (isNativeCapacitorApp() || releaseFilters.platformFilter === 'android') &&
+    Boolean(selectedResult && !selectedResult.error) &&
+    !releaseFiles.some((item) => isInSelectedRepo(item) && /\.apk$/i.test(item.name));
+  const companion = useAndroidCompanion(lacksApk && selectedRepo ? selectedRepo.fullName : null);
+  const companionTracked = releaseRepos.some(
+    (repo) => repo.fullName.toLowerCase() === companion?.full_name.toLowerCase(),
+  );
+  const openCompanion = () => {
+    if (!companion) return;
+    if (companionTracked) {
+      selectRepo(companion.full_name);
+      return;
+    }
+    handleAddRepos([
+      {
+        fullName: companion.full_name,
+        owner: companion.owner,
+        name: companion.name,
+        description: companion.description,
+        private: companion.private,
+        htmlUrl: companion.html_url,
+        addedAt: new Date().toISOString(),
+        track: 'releases',
+      },
+    ]);
+  };
   const updates = useAppUpdates(allFiles);
 
   const folderLabel =
@@ -628,6 +664,13 @@ export default function App() {
                     onToggleAutoUnzip={() => {}}
                     onOpenSetup={() => navigate('setup')}
                   />
+                  {companion && (
+                    <AndroidCompanionHint
+                      companionName={companion.full_name}
+                      alreadyTracked={companionTracked}
+                      onOpen={openCompanion}
+                    />
+                  )}
                   <ReleasesView
                     releases={releases}
                     loading={loading}
