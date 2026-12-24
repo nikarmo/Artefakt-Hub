@@ -17,6 +17,9 @@ interface ReleasesViewProps {
   /** Tracked for releases, but none of them has files. */
   emptyRepos: string[];
   hasReleaseRepos: boolean;
+  /** Files that exist but do not match the filters. */
+  hiddenByFilters: number;
+  onClearFilters: () => void;
   canShare: boolean;
   /** Files being downloaded or shared right now. */
   busyIds: Set<string>;
@@ -35,6 +38,8 @@ export function ReleasesView({
   loading,
   emptyRepos,
   hasReleaseRepos,
+  hiddenByFilters,
+  onClearFilters,
   canShare,
   busyIds,
   onDownload,
@@ -63,21 +68,38 @@ export function ReleasesView({
           <>
             <Tag className="mb-4 h-6 w-6 text-slate-500 dark:text-zinc-400" />
             <h3 className="text-base font-semibold">
-              {hasReleaseRepos ? 'Brak plików z wydań' : 'Dodaj repozytorium z wydaniami'}
+              {hiddenByFilters > 0
+                ? 'Filtry ukrywają wszystkie pliki'
+                : hasReleaseRepos
+                  ? 'Brak plików z wydań'
+                  : 'Dodaj repozytorium z wydaniami'}
             </h3>
             <p className="mt-1.5 max-w-md text-sm text-slate-500 dark:text-zinc-400">
-              {hasReleaseRepos
-                ? 'Żadne wydanie nie pasuje do filtrów albo wydania nie mają dołączonych plików.'
-                : 'Możesz śledzić dowolne publiczne repozytorium, także cudze, i pobierać pliki z jego wydań.'}
+              {hiddenByFilters > 0
+                ? `Wydania mają pliki (${hiddenByFilters}), ale żaden nie pasuje do wybranej platformy lub wyszukiwania.`
+                : hasReleaseRepos
+                  ? 'Ostatnie wydania nie mają dołączonych plików.'
+                  : 'Możesz śledzić dowolne publiczne repozytorium, także cudze, i pobierać pliki z jego wydań.'}
             </p>
-            <button
-              type="button"
-              onClick={onAddRepo}
-              className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-700"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Dodaj repozytorium</span>
-            </button>
+            {hiddenByFilters > 0 && (
+              <button
+                type="button"
+                onClick={onClearFilters}
+                className="mt-5 inline-flex min-h-[44px] items-center rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+              >
+                Wyczyść filtry
+              </button>
+            )}
+            {hiddenByFilters === 0 && (
+              <button
+                type="button"
+                onClick={onAddRepo}
+                className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Dodaj repozytorium</span>
+              </button>
+            )}
           </>
         )}
       </div>

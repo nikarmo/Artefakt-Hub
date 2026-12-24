@@ -309,6 +309,8 @@ export default function App() {
         .map((repo) => repo.fullName),
     [releaseRepos, resultsByRepo],
   );
+  const isInSelectedRepo = (item: ArtifactItem) =>
+    !selectedRepoFilter || item.repoFullName.toLowerCase() === selectedRepoFilter.toLowerCase();
   const selectedRepo = trackedRepos.find((repo) => repo.fullName === selectedRepoFilter);
   const updates = useAppUpdates(allFiles);
 
@@ -594,6 +596,12 @@ export default function App() {
                     autoUnzip={unzipSettings.autoUnzip}
                     hasCustomFolder={Boolean(directoryHandle)}
                     hasTrackedRepos={trackedRepos.length > 0}
+                    hiddenByFilters={
+                      filteredArtifacts.length === 0
+                        ? buildArtifacts.filter(isInSelectedRepo).length
+                        : 0
+                    }
+                    onClearFilters={() => setFilters({ ...DEFAULT_FILTERS, statusFilter: 'all' })}
                     onSelectRepo={selectRepo}
                     onInspectContents={setInspectingArtifact}
                     onDownloadArtifact={downloads.download}
@@ -625,6 +633,10 @@ export default function App() {
                     loading={loading}
                     emptyRepos={selectedRepoFilter ? [] : reposWithoutReleaseFiles}
                     hasReleaseRepos={releaseRepos.length > 0}
+                    hiddenByFilters={
+                      releases.length === 0 ? releaseFiles.filter(isInSelectedRepo).length : 0
+                    }
+                    onClearFilters={() => setReleaseFilters(DEFAULT_RELEASE_FILTERS)}
                     canShare={canShareFiles() && (canDirectDownload || isNativeCapacitorApp())}
                     busyIds={downloads.busyIds}
                     onDownload={downloads.download}
