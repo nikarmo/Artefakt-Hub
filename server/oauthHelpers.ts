@@ -1,41 +1,21 @@
 import crypto from 'node:crypto';
 
-const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const MAX_PENDING_STATES = 1000;
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const MAX_SESSIONS = 5000;
-
-interface PendingStateEntry {
-  nonceHash: string;
-  expiresAt: number;
-}
-
-interface SessionEntry {
-  accessToken: string;
-  expiresAt: number;
-}
-
-const globalStore = globalThis as typeof globalThis & {
-  __oauthPendingStates?: Map<string, PendingStateEntry>;
-  __oauthSessions?: Map<string, SessionEntry>;
-};
-
-const pendingStates = (globalStore.__oauthPendingStates ??= new Map());
-const sessions = (globalStore.__oauthSessions ??= new Map());
+const STATE_TTL_MS = 10 * 60 * 1000;
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const STATE_COOKIE_NAME = 'oauth_state_nonce';
 export const SESSION_COOKIE_NAME = 'oauth_session';
 
 export function getAppUrl(): string {
-  const raw = process.env['APP_URL'] || 'http://localhost:3000';
-  return raw.replace(/\/+$/, '');
+  return (process.env['APP_URL'] || 'http://localhost:3000').replace(/\/+$/, '');
 }
 
 export function getExpectedOrigin(): string {
   return new URL(getAppUrl()).origin;
 }
 
-const CAPACITOR_ORIGINS = new Set([
+/** Origins used by the packaged Capacitor app. */
+export const CAPACITOR_ORIGINS = new Set([
   'https://localhost',
   'capacitor://localhost',
   'http://localhost',
@@ -50,79 +30,102 @@ export function getRedirectUri(callbackPath = '/auth/callback'): string {
   return `${getAppUrl()}${callbackPath}`;
 }
 
-function sha256Hex(value: string): string {
-  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+const processSecret = crypto.randomBytes(32).toString('hex');
+
+/**
+ * Sessions live in an encrypted cookie, so a server restart does not log anyone out.
+ * GITHUB_CLIENT_SECRET is always present when OAuth works, which makes SESSION_SECRET optional.
+ */
+function getSealKey(): Buffer {
+  const secret =
+    process.env['SESSION_SECRET']?.trim() ||
+    process.env['GITHUB_CLIENT_SECRET']?.trim() ||
+    processSecret;
+  return Buffer.from(crypto.hkdfSync('sha256', secret, 'artefakthub', 'cookie-seal-v1', 32));
 }
 
-export function createOAuthState(): { state: string; nonce: string } {
-  const now = Date.now();
-  for (const [key, entry] of pendingStates.entries()) {
-    if (entry.expiresAt <= now) pendingStates.delete(key);
-  }
-  while (pendingStates.size >= MAX_PENDING_STATES) {
-    const oldestKey = pendingStates.keys().next().value;
-    if (!oldestKey) break;
-    pendingStates.delete(oldestKey);
-  }
-  const state = crypto.randomBytes(32).toString('hex');
-  const nonce = crypto.randomBytes(32).toString('hex');
-  pendingStates.set(state, {
-    nonceHash: sha256Hex(nonce),
-    expiresAt: now + STATE_TTL_MS,
-  });
-  return { state, nonce };
+type SealPurpose = 'session' | 'state';
+
+function seal(purpose: SealPurpose, value: string, ttlMs: number): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getSealKey(), iv);
+  cipher.setAAD(Buffer.from(purpose));
+  const body = Buffer.concat([
+    cipher.update(JSON.stringify({ value, exp: Date.now() + ttlMs }), 'utf8'),
+    cipher.final(),
+  ]);
+  return Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64url');
 }
 
-export function consumeOAuthState(
-  incomingState: string | undefined,
-  cookieNonce: string | undefined,
-): boolean {
-  if (!incomingState || !cookieNonce) return false;
-  const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
-  pendingStates.delete(incomingState); // Single-use
-  if (entry.expiresAt <= Date.now()) return false;
-
-  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
-  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  return (
-    expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf)
-  );
-}
-
-export function saveSessionToken(sessionId: string, accessToken: string): void {
-  const now = Date.now();
-  for (const [key, entry] of sessions.entries()) {
-    if (entry.expiresAt <= now) sessions.delete(key);
-  }
-  while (sessions.size >= MAX_SESSIONS) {
-    const oldestKey = sessions.keys().next().value;
-    if (!oldestKey) break;
-    sessions.delete(oldestKey);
-  }
-  sessions.set(sessionId, { accessToken, expiresAt: now + SESSION_TTL_MS });
-}
-
-export function getSessionToken(sessionId: string | undefined): string | null {
-  if (!sessionId) return null;
-  const entry = sessions.get(sessionId);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    sessions.delete(sessionId);
+function unseal(purpose: SealPurpose, sealed: string | undefined): string | null {
+  if (!sealed) return null;
+  try {
+    const raw = Buffer.from(sealed, 'base64url');
+    if (raw.length < 29) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getSealKey(), raw.subarray(0, 12), {
+      authTagLength: 16,
+    });
+    decipher.setAAD(Buffer.from(purpose));
+    decipher.setAuthTag(raw.subarray(12, 28));
+    const text = Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString(
+      'utf8',
+    );
+    const parsed = JSON.parse(text) as { value?: unknown; exp?: unknown };
+    if (typeof parsed.value !== 'string' || typeof parsed.exp !== 'number') return null;
+    return parsed.exp > Date.now() ? parsed.value : null;
+  } catch {
     return null;
   }
-  return entry.accessToken;
 }
 
-export function deleteSessionToken(sessionId: string | undefined): void {
-  if (sessionId) sessions.delete(sessionId);
+export function createOAuthState(): { state: string; cookie: string } {
+  const state = crypto.randomBytes(32).toString('hex');
+  return { state, cookie: seal('state', state, STATE_TTL_MS) };
 }
 
-export function renderOAuthCallbackHtml(
-  success: boolean,
-  errorMessage?: string,
-): string {
+/** The callback clears the state cookie, so each login attempt can be completed once. */
+export function verifyOAuthState(
+  incomingState: string | undefined,
+  cookie: string | undefined,
+): boolean {
+  const expected = unseal('state', cookie);
+  if (!incomingState || !expected) return false;
+  const a = Buffer.from(incomingState);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export function sealSessionToken(accessToken: string): string {
+  return seal('session', accessToken, SESSION_TTL_MS);
+}
+
+export function readSessionToken(cookie: string | undefined): string | null {
+  return unseal('session', cookie);
+}
+
+/** Best effort: makes a copied cookie useless after logout. */
+export async function revokeAccessToken(accessToken: string): Promise<void> {
+  const clientId = process.env['GITHUB_CLIENT_ID']?.trim();
+  const clientSecret = process.env['GITHUB_CLIENT_SECRET']?.trim();
+  if (!clientId || !clientSecret) return;
+  try {
+    await fetch(`https://api.github.com/applications/${encodeURIComponent(clientId)}/token`, {
+      method: 'DELETE',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'ArtefaktHub-Actions-Collector',
+        Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`,
+      },
+      body: JSON.stringify({ access_token: accessToken }),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch {
+    // The cookie is cleared regardless.
+  }
+}
+
+export function renderOAuthCallbackHtml(success: boolean, errorMessage?: string): string {
   const payload = success
     ? { type: 'OAUTH_AUTH_SUCCESS' }
     : { type: 'OAUTH_AUTH_ERROR', error: errorMessage || 'Authentication failed' };

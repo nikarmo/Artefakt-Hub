@@ -27,16 +27,18 @@ export interface GitHubRepoSummary {
   stargazers_count: number;
 }
 
-export type ArtifactPlatform =
-  | 'android'
-  | 'ios'
-  | 'windows'
-  | 'macos'
-  | 'linux'
-  | 'web'
-  | 'other';
+export type ArtifactPlatform = 'android' | 'ios' | 'windows' | 'macos' | 'linux' | 'web' | 'other';
+
+export type ArtifactSource = 'actions' | 'release';
 
 export interface ArtifactItem {
+  /** Unique across sources: Actions artifacts and release assets have separate id spaces. */
+  uid: string;
+  source: ArtifactSource;
+  releaseTag: string | null;
+  prerelease: boolean;
+  /** Public browser download address of a release asset. */
+  releaseAssetUrl: string | null;
   id: number;
   name: string;
   repoFullName: string;
@@ -66,6 +68,8 @@ export interface RepoArtifactsResult {
   repoFullName: string;
   artifacts: ArtifactItem[];
   totalCount: number;
+  /** Older artifacts that exist on GitHub but were not loaded. */
+  hiddenCount?: number;
   error?: string;
   statusCode?: number;
 }

@@ -20,8 +20,8 @@ import {
   getPlatformLabel,
   isSafeHttpsUrl,
 } from '../lib/formatters';
-import { apiUrl } from '../lib/apiBase';
-import { supportsFileWebShare } from '../lib/folderUnzip';
+import { apiUrl, isNativeCapacitorApp } from '../lib/apiBase';
+import { canShareFiles } from '../lib/fileActions';
 
 interface ArtifactTableProps {
   artifacts: ArtifactItem[];
@@ -52,10 +52,10 @@ export function ArtifactTable({
   onOpenAddModal,
   onCopySuccess,
 }: ArtifactTableProps) {
-  const [copiedId, setCopiedId] = useState<number | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
-  const [sharingId, setSharingId] = useState<number | null>(null);
-  const canShareFiles = supportsFileWebShare();
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [sharingId, setSharingId] = useState<string | null>(null);
+  const canShare = canShareFiles();
 
   const resolveDownloadHref = (artifact: ArtifactItem): string => {
     const base = apiUrl(artifact.directDownloadPath);
@@ -63,7 +63,7 @@ export function ArtifactTable({
   };
 
   const handleDownloadClick = async (artifact: ArtifactItem) => {
-    setBusyId(artifact.id);
+    setBusyId(artifact.uid);
     try {
       await onDownloadArtifact(artifact);
     } finally {
@@ -72,7 +72,7 @@ export function ArtifactTable({
   };
 
   const handleShareClick = async (artifact: ArtifactItem) => {
-    setSharingId(artifact.id);
+    setSharingId(artifact.uid);
     try {
       await onShareArtifact(artifact);
     } finally {
@@ -82,21 +82,23 @@ export function ArtifactTable({
 
   const handleCopyLink = async (artifact: ArtifactItem) => {
     const downloadHref = resolveDownloadHref(artifact);
-    const link = canDirectDownload
-      ? downloadHref.startsWith('http')
-        ? downloadHref
-        : `${window.location.origin}${downloadHref}`
-      : artifact.githubRunUrl;
+    // In the Android app the backend link would lead nowhere; GitHub always works.
+    const useBackendLink = canDirectDownload && !isNativeCapacitorApp();
+    const link =
+      artifact.releaseAssetUrl ??
+      (useBackendLink
+        ? new URL(downloadHref, window.location.origin).toString()
+        : artifact.githubRunUrl);
     try {
       await navigator.clipboard.writeText(link);
-      setCopiedId(artifact.id);
+      setCopiedId(artifact.uid);
       onCopySuccess(
-        canDirectDownload
+        useBackendLink || artifact.releaseAssetUrl
           ? `Skopiowano bezpośredni link do pobrania: ${artifact.name}`
           : `Skopiowano link do artefaktu na GitHub: ${artifact.name}`,
       );
       window.setTimeout(() => {
-        setCopiedId((current) => (current === artifact.id ? null : current));
+        setCopiedId((current) => (current === artifact.uid ? null : current));
       }, 1800);
     } catch {
       onCopySuccess('Nie udało się skopiować linku do schowka.');
@@ -167,9 +169,9 @@ export function ArtifactTable({
           const expiry = getExpiryInfo(artifact.expiresAt, artifact.expired);
           const safeRunUrl = isSafeHttpsUrl(artifact.githubRunUrl) ? artifact.githubRunUrl : '#';
           const shortSha = artifact.headSha ? artifact.headSha.slice(0, 7) : null;
-          const isCopied = copiedId === artifact.id;
-          const isBusy = busyId === artifact.id;
-          const isSharing = sharingId === artifact.id;
+          const isCopied = copiedId === artifact.uid;
+          const isBusy = busyId === artifact.uid;
+          const isSharing = sharingId === artifact.uid;
 
           const statusColorClass =
             expiry.status === 'ready'
@@ -180,7 +182,7 @@ export function ArtifactTable({
 
           return (
             <li
-              key={`m-${artifact.repoFullName}-${artifact.id}`}
+              key={`m-${artifact.repoFullName}-${artifact.uid}`}
               className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:py-3.5"
             >
               <div className="min-w-0 flex-1">
@@ -210,6 +212,15 @@ export function ArtifactTable({
                   </button>
                   <span aria-hidden="true">·</span>
                   <span>{getPlatformLabel(artifact.platform)}</span>
+                  {artifact.releaseTag && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-medium text-blue-700 dark:text-blue-400">
+                        Wydanie {artifact.releaseTag}
+                        {artifact.prerelease ? ' (wstępne)' : ''}
+                      </span>
+                    </>
+                  )}
                   {artifact.headBranch && (
                     <>
                       <span aria-hidden="true">·</span>
@@ -228,7 +239,10 @@ export function ArtifactTable({
                   <span className={`font-medium ${statusColorClass}`}>
                     {expiry.statusLabel} · {expiry.detailLabel}
                   </span>
-                  <span className="hidden text-slate-300 sm:inline dark:text-zinc-700" aria-hidden="true">
+                  <span
+                    className="hidden text-slate-300 sm:inline dark:text-zinc-700"
+                    aria-hidden="true"
+                  >
                     ·
                   </span>
                   <span className="text-slate-400 tabular-nums dark:text-zinc-500">
@@ -242,7 +256,7 @@ export function ArtifactTable({
                   <span className="flex min-h-[44px] flex-1 items-center justify-center rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-400 sm:min-h-[40px] sm:flex-initial dark:border-zinc-800 dark:text-zinc-600">
                     Archiwum wygasło
                   </span>
-                ) : canDirectDownload ? (
+                ) : canDirectDownload || artifact.source === 'release' ? (
                   <>
                     <button
                       type="button"
@@ -256,14 +270,10 @@ export function ArtifactTable({
                         <Download className="h-4 w-4" />
                       )}
                       <span>
-                        {isBusy
-                          ? 'Rozpakowywanie...'
-                          : autoUnzip
-                            ? 'Pobierz'
-                            : 'Pobierz ZIP'}
+                        {isBusy ? 'Rozpakowywanie...' : autoUnzip ? 'Pobierz' : 'Pobierz ZIP'}
                       </span>
                     </button>
-                    {canShareFiles && (
+                    {canShare && (canDirectDownload || isNativeCapacitorApp()) && (
                       <button
                         type="button"
                         disabled={isSharing}
@@ -279,15 +289,17 @@ export function ArtifactTable({
                         )}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => onInspectContents(artifact)}
-                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-[40px] sm:min-w-[40px] dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
-                      title="Pokaż pliki wewnątrz archiwum"
-                      aria-label="Pokaż zawartość archiwum"
-                    >
-                      <FolderArchive className="h-4 w-4" />
-                    </button>
+                    {artifact.source === 'actions' && (
+                      <button
+                        type="button"
+                        onClick={() => onInspectContents(artifact)}
+                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-[40px] sm:min-w-[40px] dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
+                        title="Pokaż pliki wewnątrz archiwum"
+                        aria-label="Pokaż zawartość archiwum"
+                      >
+                        <FolderArchive className="h-4 w-4" />
+                      </button>
+                    )}
                   </>
                 ) : (
                   <a
@@ -338,9 +350,9 @@ export function ArtifactTable({
                 ? artifact.githubRunUrl
                 : '#';
               const shortSha = artifact.headSha ? artifact.headSha.slice(0, 7) : null;
-              const isCopied = copiedId === artifact.id;
-              const isBusy = busyId === artifact.id;
-              const isSharing = sharingId === artifact.id;
+              const isCopied = copiedId === artifact.uid;
+              const isBusy = busyId === artifact.uid;
+              const isSharing = sharingId === artifact.uid;
 
               const statusColorClass =
                 expiry.status === 'ready'
@@ -351,7 +363,7 @@ export function ArtifactTable({
 
               return (
                 <tr
-                  key={`${artifact.repoFullName}-${artifact.id}`}
+                  key={`${artifact.repoFullName}-${artifact.uid}`}
                   className="group transition-colors hover:bg-slate-50/90 dark:hover:bg-zinc-900/60"
                 >
                   {/* Artifact Name & Clean Unboxed Metadata */}
@@ -381,6 +393,15 @@ export function ArtifactTable({
                         {getPlatformLabel(artifact.platform)}
                         {artifact.detectedExtension ? ` (${artifact.detectedExtension})` : ''}
                       </span>
+                      {artifact.releaseTag && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-medium text-blue-700 dark:text-blue-400">
+                            Wydanie {artifact.releaseTag}
+                            {artifact.prerelease ? ' (wstępne)' : ''}
+                          </span>
+                        </>
+                      )}
                       {artifact.headBranch && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -450,9 +471,9 @@ export function ArtifactTable({
                         <span className="inline-flex h-8 items-center rounded-lg border border-slate-200 px-3 text-xs text-slate-400 dark:border-zinc-800 dark:text-zinc-600">
                           Niedostępny
                         </span>
-                      ) : canDirectDownload ? (
+                      ) : canDirectDownload || artifact.source === 'release' ? (
                         <>
-                          {canShareFiles && (
+                          {canShare && (canDirectDownload || isNativeCapacitorApp()) && (
                             <button
                               type="button"
                               disabled={isSharing}
@@ -468,15 +489,17 @@ export function ArtifactTable({
                               )}
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => onInspectContents(artifact)}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 dark:border-zinc-800 dark:bg-black dark:text-zinc-300 dark:hover:bg-zinc-900"
-                            title="Podgląd i pojedyncze pliki wewnątrz ZIP"
-                          >
-                            <FolderArchive className="h-3.5 w-3.5" />
-                            <span className="hidden xl:inline">Pliki</span>
-                          </button>
+                          {artifact.source === 'actions' && (
+                            <button
+                              type="button"
+                              onClick={() => onInspectContents(artifact)}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 dark:border-zinc-800 dark:bg-black dark:text-zinc-300 dark:hover:bg-zinc-900"
+                              title="Podgląd i pojedyncze pliki wewnątrz ZIP"
+                            >
+                              <FolderArchive className="h-3.5 w-3.5" />
+                              <span className="hidden xl:inline">Pliki</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={isBusy}
@@ -500,8 +523,8 @@ export function ArtifactTable({
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
-                            title="Otwórz uruchomienie w GitHub Actions"
-                            aria-label="Otwórz w GitHub Actions"
+                            title="Otwórz na GitHub"
+                            aria-label="Otwórz na GitHub"
                           >
                             <ArrowUpRight className="h-3.5 w-3.5" />
                           </a>

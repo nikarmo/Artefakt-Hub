@@ -38,7 +38,9 @@ export function GitHubDeviceLoginCard({
   const defaultClientId = getDefaultDeviceClientId();
   const [clientIdInput, setClientIdInput] = useState<string>(() => loadCustomDeviceClientId());
   const [activeClientId, setActiveClientId] = useState<string>(() => getActiveDeviceClientId());
-  const [showClientConfig, setShowClientConfig] = useState<boolean>(() => !getActiveDeviceClientId());
+  const [showClientConfig, setShowClientConfig] = useState<boolean>(
+    () => !getActiveDeviceClientId(),
+  );
   const [configMsg, setConfigMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [starting, setStarting] = useState(false);
@@ -196,13 +198,12 @@ export function GitHubDeviceLoginCard({
           <div className="flex items-start gap-2">
             <Smartphone className="mt-1 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
             <h2 className="break-words text-base leading-snug font-semibold text-slate-900 dark:text-zinc-100">
-              Tryb samodzielny Android (bez backendu — GitHub Device Flow)
+              Konto GitHub
             </h2>
           </div>
           <p className="mt-1.5 break-words text-sm leading-relaxed text-slate-500 dark:text-zinc-400">
-            Łączy aplikację Android APK bezpośrednio z GitHubem — bez publikowania serwera, bez
-            CORS i bez zapisywania sekretów. Pobiera artefakty i rozpakowuje ZIP lokalnie na
-            telefonie.
+            Zaloguj się jednorazowym kodem, aby pobierać artefakty i widzieć prywatne repozytoria.
+            Dane logowania są szyfrowane w Android Keystore.
           </p>
         </div>
 
@@ -361,7 +362,7 @@ export function GitHubDeviceLoginCard({
               htmlFor="device-client-id-input"
               className="block text-xs font-medium text-slate-700 dark:text-zinc-300"
             >
-              Publiczny Client ID aplikacji GitHub OAuth (wymagany dla Device Flow)
+              Publiczny Client ID aplikacji GitHub
             </label>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
               Client ID jest publicznym identyfikatorem aplikacji (nie jest sekretem). Możesz go
@@ -383,7 +384,7 @@ export function GitHubDeviceLoginCard({
                 setClientIdInput(e.target.value);
                 setConfigMsg(null);
               }}
-              placeholder={defaultClientId || 'np. Ov23liXXXXXXXXXXXXXX'}
+              placeholder={defaultClientId || 'np. Iv23liXXXXXXXXXXXXXX'}
               className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-800 dark:bg-black dark:text-zinc-100 dark:placeholder:text-zinc-600"
             />
             <button
@@ -411,29 +412,33 @@ export function GitHubDeviceLoginCard({
             <li>
               <span className="font-mono text-slate-400 dark:text-zinc-500">1.</span> Otwórz{' '}
               <a
-                href="https://github.com/settings/developers"
+                href="https://github.com/settings/apps/new"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-medium text-blue-600 hover:underline dark:text-blue-400"
               >
-                github.com/settings/developers
+                github.com/settings/apps/new
               </a>{' '}
-              → <strong className="text-slate-800 dark:text-zinc-200">OAuth Apps</strong> → utwórz
-              nową lub otwórz istniejącą aplikację (pola Homepage/Callback mogą mieć np.{' '}
-              <code className="font-mono">https://github.com</code>).
+              i utwórz GitHub App. Odznacz Webhook, zaznacz{' '}
+              <strong className="text-slate-800 dark:text-zinc-200">Enable Device Flow</strong>.
             </li>
             <li>
-              <span className="font-mono text-slate-400 dark:text-zinc-500">2.</span> Zaznacz
-              checkbox{' '}
-              <strong className="text-slate-800 dark:text-zinc-200">Enable Device Flow</strong> i
-              kliknij <strong className="text-slate-800 dark:text-zinc-200">Update application</strong>{' '}
-              (Client Secret nie jest w ogóle potrzebny).
+              <span className="font-mono text-slate-400 dark:text-zinc-500">2.</span> Nadaj
+              uprawnienia repozytorium tylko do odczytu:{' '}
+              <strong className="text-slate-800 dark:text-zinc-200">
+                Actions: Read-only, Contents: Read-only
+              </strong>
+              .
             </li>
             <li>
-              <span className="font-mono text-slate-400 dark:text-zinc-500">3.</span> Skopiuj
-              publiczny <strong className="text-slate-800 dark:text-zinc-200">Client ID</strong> i
-              wklej powyżej, a potem kliknij{' '}
-              <strong className="text-slate-800 dark:text-zinc-200">Zaloguj kodem GitHub</strong>.
+              <span className="font-mono text-slate-400 dark:text-zinc-500">3.</span> Kliknij{' '}
+              <strong className="text-slate-800 dark:text-zinc-200">Install App</strong> i wybierz
+              repozytoria, a potem wklej powyżej Client ID (zaczyna się od{' '}
+              <code className="font-mono">Iv</code>).
+            </li>
+            <li className="pt-1">
+              Zwykła OAuth App też działa, ale GitHub daje jej wtedy pełny zapis do Twoich
+              repozytoriów.
             </li>
           </ol>
         </div>

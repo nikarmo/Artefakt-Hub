@@ -24,11 +24,27 @@ on:
           - release
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  check:
+    name: Typy, testy i build web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: npm run lint
+      - run: npm test
+      - run: npm run test:native
+      - run: npm run build
+
   build-apk:
     name: Budowanie Android APK (Capacitor)
+    needs: check
     runs-on: ubuntu-latest
 
     steps:
@@ -92,13 +108,11 @@ jobs:
           path: ~/.android/debug.keystore
           key: artefakthub-android-debug-keystore-v1
 
-      - name: Zainstaluj zależności npm
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+      - name: Skonfiguruj Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Zainstaluj zależności (dokładnie z bun.lock)
+        run: bun install --frozen-lockfile
 
       - name: Zbuduj aplikację webową (Vite)
         env:
@@ -137,184 +151,11 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Skonfiguruj marginesy systemowe oraz natywny instalator APK (Android 15+)
-        run: |
-          MAIN_ACTIVITY=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
-          if [ -z "$MAIN_ACTIVITY" ]; then
-            echo "Błąd: nie znaleziono MainActivity.java" >&2
-            exit 1
-          fi
-          PKG_LINE=$(grep -m 1 '^package ' "$MAIN_ACTIVITY")
-          JAVA_DIR=$(dirname "$MAIN_ACTIVITY")
-
-          # Dodaj uprawnienie REQUEST_INSTALL_PACKAGES do AndroidManifest.xml (wymagane do uruchamiania instalatora APK)
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.REQUEST_INSTALL_PACKAGES" "$MANIFEST"; then
-            sed -i 's|</manifest>|    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n</manifest>|' "$MANIFEST"
-          fi
-
-          # Natywny plugin Capacitor uruchamiający systemowy instalator Androida dla rozpakowanych plików .apk
-          cat <<EOF > "${JAVA_DIR}/ApkInstallerPlugin.java"
-          ${PKG_LINE}
-
-          import android.content.Intent;
-          import android.net.Uri;
-          import android.os.Build;
-          import android.provider.Settings;
-          import androidx.core.content.FileProvider;
-          import com.getcapacitor.JSObject;
-          import com.getcapacitor.Plugin;
-          import com.getcapacitor.PluginCall;
-          import com.getcapacitor.PluginMethod;
-          import com.getcapacitor.annotation.CapacitorPlugin;
-          import java.io.File;
-          import java.io.IOException;
-
-          @CapacitorPlugin(name = "ApkInstaller")
-          public class ApkInstallerPlugin extends Plugin {
-              @PluginMethod
-              public void canRequestPackageInstalls(PluginCall call) {
-                  boolean granted = true;
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      granted = getContext().getPackageManager().canRequestPackageInstalls();
-                  }
-                  JSObject res = new JSObject();
-                  res.put("granted", granted);
-                  call.resolve(res);
-              }
-
-              @PluginMethod
-              public void installApk(PluginCall call) {
-                  String relativePath = call.getString("path");
-                  if (relativePath == null || relativePath.trim().isEmpty()) {
-                      call.reject("Brak ścieżki do pliku APK.");
-                      return;
-                  }
-                  if (!relativePath.toLowerCase().endsWith(".apk")) {
-                      call.reject("Dozwolone są wyłącznie pliki .apk.");
-                      return;
-                  }
-
-                  File apkFile;
-                  try {
-                      File cacheDir = getContext().getCacheDir().getCanonicalFile();
-                      apkFile = new File(cacheDir, relativePath).getCanonicalFile();
-                      if (!apkFile.getPath().startsWith(cacheDir.getPath() + File.separator)) {
-                          call.reject("Nieprawidłowa ścieżka pliku APK.");
-                          return;
-                      }
-                  } catch (IOException e) {
-                      call.reject("Nie udało się zweryfikować ścieżki pliku APK.", e);
-                      return;
-                  }
-
-                  if (!apkFile.isFile()) {
-                      call.reject("Nie znaleziono rozpakowanego pliku APK w pamięci podręcznej.");
-                      return;
-                  }
-
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                      !getContext().getPackageManager().canRequestPackageInstalls()) {
-                      Intent permIntent = new Intent(
-                          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                          Uri.parse("package:" + getContext().getPackageName())
-                      );
-                      permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                      getContext().startActivity(permIntent);
-
-                      JSObject res = new JSObject();
-                      res.put("launched", false);
-                      res.put("needsPermission", true);
-                      call.resolve(res);
-                      return;
-                  }
-
-                  try {
-                      String authority = getContext().getPackageName() + ".fileprovider";
-                      Uri contentUri = FileProvider.getUriForFile(getContext(), authority, apkFile);
-                      Intent installIntent = new Intent(Intent.ACTION_VIEW);
-                      installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
-                      installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                      getContext().startActivity(installIntent);
-
-                      JSObject res = new JSObject();
-                      res.put("launched", true);
-                      res.put("needsPermission", false);
-                      call.resolve(res);
-                  } catch (Exception e) {
-                      call.reject("Nie udało się uruchomić systemowego instalatora APK.", e);
-                  }
-              }
-          }
-          EOF
-
-          cat <<EOF > "$MAIN_ACTIVITY"
-          ${PKG_LINE}
-
-          import android.content.res.Configuration;
-          import android.graphics.Color;
-          import android.os.Build;
-          import android.os.Bundle;
-          import android.view.View;
-          import android.view.WindowManager;
-          import androidx.activity.EdgeToEdge;
-          import androidx.core.graphics.Insets;
-          import androidx.core.view.ViewCompat;
-          import androidx.core.view.WindowInsetsCompat;
-          import com.getcapacitor.BridgeActivity;
-
-          public class MainActivity extends BridgeActivity {
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  registerPlugin(ApkInstallerPlugin.class);
-                  super.onCreate(savedInstanceState);
-                  EdgeToEdge.enable(this);
-                  getWindow().getDecorView().setBackgroundColor(Color.BLACK);
-
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                      WindowManager.LayoutParams lp = getWindow().getAttributes();
-                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-                      getWindow().setAttributes(lp);
-                  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                      WindowManager.LayoutParams lp = getWindow().getAttributes();
-                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                      getWindow().setAttributes(lp);
-                  }
-
-                  View contentView = findViewById(android.R.id.content);
-                  ViewCompat.setOnApplyWindowInsetsListener(contentView, (view, windowInsets) -> {
-                      Insets systemBars = windowInsets.getInsets(
-                          WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
-                      );
-                      Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
-                      boolean imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());
-                      int bottomInset = imeVisible ? Math.max(systemBars.bottom, ime.bottom) : systemBars.bottom;
-                      view.setPadding(systemBars.left, systemBars.top, systemBars.right, bottomInset);
-                      return WindowInsetsCompat.CONSUMED;
-                  });
-                  ViewCompat.requestApplyInsets(contentView);
-              }
-
-              @Override
-              public void onConfigurationChanged(Configuration newConfig) {
-                  super.onConfigurationChanged(newConfig);
-                  View contentView = findViewById(android.R.id.content);
-                  if (contentView != null) {
-                      ViewCompat.requestApplyInsets(contentView);
-                  }
-              }
-          }
-          EOF
-          echo "Zaktualizowano $MAIN_ACTIVITY, ${JAVA_DIR}/ApkInstallerPlugin.java oraz $MANIFEST"
-
-      - name: Skonfiguruj wersję aplikacji w Gradle (aktualizacja bez odinstalowywania)
+      - name: Dodaj kod natywny, uprawnienia i numer wersji
         env:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
-        run: |
-          sed -i -E "s/versionCode[[:space:]]+[0-9]+/versionCode ${VERSION_CODE}/" android/app/build.gradle
-          sed -i -E "s/versionName[[:space:]]+\"[^\"]*\"/versionName \"${VERSION_NAME}\"/" android/app/build.gradle
-          grep -E "applicationId|versionCode|versionName" android/app/build.gradle
+        run: node scripts/configure-android.mjs
 
       - name: Zbuduj podpisany APK ze stałym kluczem podpisu
         working-directory: android
@@ -339,6 +180,7 @@ jobs:
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
           else
+            echo "::warning::Brak ANDROID_KEYSTORE_BASE64. APK jest podpisany kluczem debug z cache GitHub; gdy cache zniknie, aktualizacja będzie wymagała odinstalowania aplikacji. Instrukcja: README.md"
             # Stały klucz Debug w ~/.android/debug.keystore (zapamiętywany w GitHub Actions Cache)
             # zapewnia ten sam podpis na kolejnych buildach, umożliwiając aktualizację bez usuwania aplikacji.
             mkdir -p "$HOME/.android"
@@ -388,10 +230,22 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: Dołącz APK do GitHub Release (dla tagów v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+  release:
+    name: Dołącz APK do GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: build-artifacts
+          merge-multiple: true
+      - name: Opublikuj
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           TAG="${GITHUB_REF_NAME}"
           if gh release view "$TAG" >/dev/null 2>&1; then

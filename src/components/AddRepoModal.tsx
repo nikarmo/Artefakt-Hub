@@ -1,14 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  Check,
-  FolderGit2,
-  Loader2,
-  Lock,
-  Plus,
-  Search,
-  User,
-  X,
-} from 'lucide-react';
+import { Check, FolderGit2, Loader2, Lock, Plus, Search, User, X } from 'lucide-react';
 import type { GitHubRepoSummary, TrackedRepo } from '../types/github';
 import { formatRelativeTime, parseGitHubRepoInput } from '../lib/formatters';
 import { SUGGESTED_PUBLIC_REPOS } from '../lib/storage';
@@ -96,7 +87,9 @@ export function AddRepoModal({
       if (!useDirectMode) {
         try {
           const resp = await fetch(
-            apiUrl(`/api/github/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`),
+            apiUrl(
+              `/api/github/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`,
+            ),
             { credentials: 'include' },
           );
           const contentType = resp.headers.get('content-type') || '';
@@ -198,9 +191,12 @@ export function AddRepoModal({
 
       if (!useDirectMode) {
         try {
-          const resp = await fetch(apiUrl(`/api/github/users/${encodeURIComponent(cleaned)}/repos`), {
-            credentials: 'include',
-          });
+          const resp = await fetch(
+            apiUrl(`/api/github/users/${encodeURIComponent(cleaned)}/repos`),
+            {
+              credentials: 'include',
+            },
+          );
           const contentType = resp.headers.get('content-type') || '';
           if (!contentType.toLowerCase().includes('application/json')) {
             shouldFallbackDirect = true;
@@ -253,7 +249,9 @@ export function AddRepoModal({
 
   const handleConfirmImport = () => {
     const toAdd: TrackedRepo[] = importRepos
-      .filter((r) => selectedFullNames.has(r.full_name) && !trackedSet.has(r.full_name.toLowerCase()))
+      .filter(
+        (r) => selectedFullNames.has(r.full_name) && !trackedSet.has(r.full_name.toLowerCase()),
+      )
       .map((r) => ({
         fullName: r.full_name,
         owner: r.owner,
@@ -518,12 +516,17 @@ export function AddRepoModal({
                                   {repo.full_name}
                                 </span>
                                 {repo.private && (
-                                  <Lock className="h-3 w-3 shrink-0 text-slate-400 dark:text-zinc-500" aria-label="Prywatne" />
+                                  <Lock
+                                    className="h-3 w-3 shrink-0 text-slate-400 dark:text-zinc-500"
+                                    aria-label="Prywatne"
+                                  />
                                 )}
                               </div>
                               <div className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-slate-500 dark:text-zinc-400">
                                 {repo.language && <span>{repo.language}</span>}
-                                {repo.language && repo.pushed_at && <span aria-hidden="true">·</span>}
+                                {repo.language && repo.pushed_at && (
+                                  <span aria-hidden="true">·</span>
+                                )}
                                 {repo.pushed_at && (
                                   <span>Aktualizacja {formatRelativeTime(repo.pushed_at)}</span>
                                 )}

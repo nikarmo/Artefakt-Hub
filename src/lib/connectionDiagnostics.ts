@@ -7,11 +7,7 @@ import {
   loadCustomApiBaseUrl,
 } from './apiBase';
 import { APP_VERSION_INFO } from './appVersion';
-import {
-  getActiveDeviceClientId,
-  getDeviceAccessToken,
-  getDeviceUser,
-} from './githubDeviceAuth';
+import { getActiveDeviceClientId, getDeviceAccessToken, getDeviceUser } from './githubDeviceAuth';
 import type { AuthStatusResponse, BatchArtifactsResponse } from '../types/github';
 
 export type DiagnosticStepStatus = 'ok' | 'warn' | 'error';
@@ -61,7 +57,9 @@ function describeFetchError(err: unknown): string {
   return String(err);
 }
 
-export async function runConnectionDiagnostics(sampleRepo?: string): Promise<ConnectionDiagnosticReport> {
+export async function runConnectionDiagnostics(
+  sampleRepo?: string,
+): Promise<ConnectionDiagnosticReport> {
   const timestamp = new Date().toISOString();
   const appVersion = APP_VERSION_INFO.fullLabel;
   const isNative = isNativeCapacitorApp();
@@ -107,8 +105,8 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
           ? `Aktywny (@${deviceUser.login}) — bezpośrednie pobieranie i lokalny unzip bez backendu`
           : deviceClientId
             ? 'Client ID gotowy — kliknij „Zaloguj kodem GitHub” na górze Ustawień (bez backendu)'
-            : 'Nieskonfigurowany — podaj publiczny Client ID OAuth i zaloguj się kodem GitHub',
-      details: `Client ID: ${deviceClientId ? `${deviceClientId.slice(0, 6)}...` : '(brak)'} • Lokalny silnik ZIP: fflate`,
+            : 'Nieskonfigurowany — podaj publiczny Client ID aplikacji GitHub i zaloguj się kodem GitHub',
+      details: `Client ID: ${deviceClientId ? `${deviceClientId.slice(0, 6)}...` : '(brak)'} • ZIP rozpakowywany natywnie`,
     });
   }
 
@@ -135,7 +133,9 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
       ghStatus = ghNative.status;
       ghData =
         typeof ghNative.data === 'string'
-          ? (JSON.parse(ghNative.data) as { resources?: { core?: { remaining?: number; limit?: number } } })
+          ? (JSON.parse(ghNative.data) as {
+              resources?: { core?: { remaining?: number; limit?: number } };
+            })
           : (ghNative.data as { resources?: { core?: { remaining?: number; limit?: number } } });
     } else {
       const ghResp = await fetchWithTimeout('https://api.github.com/rate_limit', {
@@ -273,7 +273,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
       const modeLabel = authData.connected
         ? `OAuth (@${authData.user?.login || 'połączono'})`
         : authData.serverTokenConfigured
-          ? `Serwerowy GITHUB_TOKEN${authData.user?.login ? ` (@${authData.user.login})` : ''}`
+          ? 'Serwerowy GITHUB_TOKEN (tylko repozytoria publiczne)'
           : 'Tryb publiczny (brak tokenu na serwerze)';
       checks.push({
         id: 'auth-status',
@@ -284,7 +284,7 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
       });
       if (!authData.canDirectDownload) {
         diagnosis =
-          'Połączenie z backendem działa, ale na serwerze nie wykryto GITHUB_TOKEN ani sesji OAuth. Dodaj GITHUB_TOKEN w AI Studio (Settings > Secrets) i opublikuj ponownie.';
+          'Połączenie z backendem działa, ale na serwerze nie wykryto GITHUB_TOKEN ani sesji OAuth. Skonfiguruj logowanie OAuth, aby pobierać artefakty.';
       }
     }
   } catch (err) {
@@ -324,7 +324,11 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
           diagnosis =
             'Backend zwrócił HTTP 404 — adres ais-pre nie jest uruchomiony ani opublikowany. Kliknij Publish/Deploy w AI Studio, aby uruchomić publiczny serwer Cloud Run, i wpisz jego adres w polu „Adres serwera backendu”. Publiczne repozytoria działają w międzyczasie bezpośrednio przez api.github.com.';
           nativeHandledDiagnosis = true;
-        } else if (finalUrl.includes('accounts.google.com') || nativeResp.status === 401 || nativeResp.status === 403) {
+        } else if (
+          finalUrl.includes('accounts.google.com') ||
+          nativeResp.status === 401 ||
+          nativeResp.status === 403
+        ) {
           diagnosis =
             'Ten adres backendu wymaga logowania kontem Google (przekierowanie na accounts.google.com). Użyj publicznie udostępnionego adresu Cloud Run po kliknięciu Publish w AI Studio.';
           nativeHandledDiagnosis = true;
@@ -355,7 +359,8 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
           id: 'no-cors-probe',
           label: 'Test osiągalności hosta (no-cors)',
           status: 'warn',
-          summary: 'Host odpowiada sieciowo, ale WebView zablokował odpowiedź (404 / 302 / brak CORS)',
+          summary:
+            'Host odpowiada sieciowo, ale WebView zablokował odpowiedź (404 / 302 / brak CORS)',
           details:
             'Adres ais-pre zwraca HTTP 404 jeśli aplikacja nie została opublikowana przez Publish w AI Studio, lub wymaga logowania Google. W międzyczasie aplikacja korzysta z bezpośredniego trybu publicznego api.github.com.',
         });
@@ -431,7 +436,8 @@ export async function runConnectionDiagnostics(sampleRepo?: string): Promise<Con
         status: 'error',
         summary: `Błąd (${elapsed} ms): ${describeFetchError(err)}`,
       });
-      diagnosis = 'Endpoint /api/auth/status odpowiedział, ale zapytanie o artefakty nie powiodło się.';
+      diagnosis =
+        'Endpoint /api/auth/status odpowiedział, ale zapytanie o artefakty nie powiodło się.';
     }
   }
 

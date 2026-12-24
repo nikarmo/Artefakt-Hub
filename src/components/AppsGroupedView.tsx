@@ -47,10 +47,10 @@ export function AppsGroupedView({
   onRemoveRepo,
   onOpenAddModal,
 }: AppsGroupedViewProps) {
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const handleDownload = async (artifact: ArtifactItem) => {
-    setBusyId(artifact.id);
+    setBusyId(artifact.uid);
     try {
       await onDownloadArtifact(artifact);
     } finally {
@@ -88,9 +88,10 @@ export function AppsGroupedView({
       {trackedRepos.map((repo) => {
         const result = resultsByRepo.get(repo.fullName.toLowerCase());
         const artifacts = result?.artifacts ?? [];
-        const readyArtifacts = artifacts.filter(
-          (a) => getExpiryInfo(a.expiresAt, a.expired).status !== 'expired',
-        );
+        // Newest first across Actions artifacts and release files.
+        const readyArtifacts = artifacts
+          .filter((a) => getExpiryInfo(a.expiresAt, a.expired).status !== 'expired')
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
         const latestByName: ArtifactItem[] = [];
         const seenNames = new Set<string>();
@@ -123,15 +124,16 @@ export function AppsGroupedView({
                     {repo.name}
                   </button>
                   {repo.private && (
-                    <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-zinc-500" aria-label="Prywatne" />
+                    <Lock
+                      className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-zinc-500"
+                      aria-label="Prywatne"
+                    />
                   )}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-zinc-400">
                   <span className="font-mono">{repo.fullName}</span>
                   <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">
-                    {readyArtifacts.length} gotowych artefaktów
-                  </span>
+                  <span className="tabular-nums">Gotowe pliki: {readyArtifacts.length}</span>
                   {readyArtifacts[0] && (
                     <>
                       <span aria-hidden="true">·</span>
@@ -174,7 +176,7 @@ export function AppsGroupedView({
             </div>
 
             {/* Latest Ready Artifacts Rows */}
-            {result?.error ? (
+            {result?.error && artifacts.length === 0 ? (
               <div className="flex items-center gap-2.5 px-5 py-4 text-xs text-amber-700 dark:text-amber-400">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{result.error}</span>
@@ -188,7 +190,7 @@ export function AppsGroupedView({
               </div>
             ) : latestByName.length === 0 ? (
               <div className="px-5 py-4 text-xs text-slate-500 dark:text-zinc-400">
-                Brak aktywnych artefaktów GitHub Actions w tym repozytorium.
+                Brak aktywnych artefaktów i plików z wydań w tym repozytorium.
               </div>
             ) : (
               <ul className="divide-y divide-slate-200 dark:divide-zinc-800/90">
@@ -196,11 +198,11 @@ export function AppsGroupedView({
                   const safeRunUrl = isSafeHttpsUrl(artifact.githubRunUrl)
                     ? artifact.githubRunUrl
                     : '#';
-                  const isBusy = busyId === artifact.id;
+                  const isBusy = busyId === artifact.uid;
 
                   return (
                     <li
-                      key={artifact.id}
+                      key={artifact.uid}
                       className="flex flex-col gap-3 px-4 py-3 transition-colors hover:bg-slate-50/80 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:hover:bg-zinc-900/60"
                     >
                       <div className="min-w-0 flex-1">
@@ -209,6 +211,14 @@ export function AppsGroupedView({
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500 dark:text-zinc-400">
                           <span>{getPlatformLabel(artifact.platform)}</span>
+                          {artifact.releaseTag && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-medium text-blue-700 dark:text-blue-400">
+                                Wydanie {artifact.releaseTag}
+                              </span>
+                            </>
+                          )}
                           {artifact.headBranch && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -226,18 +236,20 @@ export function AppsGroupedView({
                         </div>
                       </div>
 
-                      {canDirectDownload ? (
+                      {canDirectDownload || artifact.source === 'release' ? (
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onInspectContents(artifact)}
-                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:h-8 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
-                            title="Pokaż pliki wewnątrz archiwum"
-                            aria-label="Pokaż pliki w archiwum"
-                          >
-                            <FolderArchive className="h-3.5 w-3.5" />
-                            <span className="hidden sm:inline">Pliki</span>
-                          </button>
+                          {artifact.source === 'actions' && (
+                            <button
+                              type="button"
+                              onClick={() => onInspectContents(artifact)}
+                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:h-8 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
+                              title="Pokaż pliki wewnątrz archiwum"
+                              aria-label="Pokaż pliki w archiwum"
+                            >
+                              <FolderArchive className="h-3.5 w-3.5" />
+                              <span className="hidden sm:inline">Pliki</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={isBusy}

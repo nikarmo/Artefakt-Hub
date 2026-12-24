@@ -1,8 +1,13 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import type { GitHubUser } from '../types/github';
+import { ArtefaktNative } from './nativeBridge';
 
-const DEVICE_SESSION_FILE = 'artefakthub-device-session.json';
+// Plain-text file used before 1.5; moved to the Android Keystore on first start.
+const LEGACY_SESSION_FILE = 'artefakthub-device-session.json';
+// Also read by NewBuildJobService.java.
+const SESSION_KEY = 'github-session';
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 const CUSTOM_CLIENT_ID_KEY = 'artefakthub.githubDeviceClientId.v1';
 const DEFAULT_DEVICE_CLIENT_ID = (import.meta.env.VITE_GITHUB_CLIENT_ID || '').trim();
 
@@ -13,6 +18,10 @@ interface StoredDeviceSession {
   accessToken: string;
   user: GitHubUser;
   connectedAt: string;
+  clientId?: string;
+  /** Only GitHub Apps with expiring user tokens. */
+  refreshToken?: string;
+  expiresAt?: number;
 }
 
 export interface DeviceCodeStartSuccess {
@@ -24,9 +33,7 @@ export interface DeviceCodeStartSuccess {
   interval: number;
 }
 
-export type DeviceCodeStartResult =
-  | DeviceCodeStartSuccess
-  | { ok: false; error: string };
+export type DeviceCodeStartResult = DeviceCodeStartSuccess | { ok: false; error: string };
 
 export type DevicePollResult =
   | { status: 'connected'; user: GitHubUser }
@@ -42,7 +49,9 @@ export function getDefaultDeviceClientId(): string {
   return DEFAULT_DEVICE_CLIENT_ID;
 }
 
-export function validateGitHubClientId(raw: string): { ok: true; value: string } | { ok: false; error: string } {
+export function validateGitHubClientId(
+  raw: string,
+): { ok: true; value: string } | { ok: false; error: string } {
   const trimmed = raw.trim();
   if (!trimmed) {
     return { ok: true, value: '' };
@@ -51,16 +60,21 @@ export function validateGitHubClientId(raw: string): { ok: true; value: string }
     return {
       ok: false,
       error:
-        'To pole służy wyłącznie na publiczny Client ID aplikacji GitHub OAuth (np. Ov23li...), a nie na token osobisty (ghp_ / github_pat_).',
+        'To pole służy wyłącznie na publiczny Client ID aplikacji GitHub (np. Iv23li... lub Ov23li...), a nie na token osobisty (ghp_ / github_pat_).',
     };
   }
   if (!VALID_CLIENT_ID_RE.test(trimmed)) {
     return {
       ok: false,
-      error: 'Podaj poprawny publiczny Client ID aplikacji GitHub OAuth (np. Ov23li...).',
+      error: 'Podaj poprawny publiczny Client ID aplikacji GitHub (np. Iv23li... lub Ov23li...).',
     };
   }
   return { ok: true, value: trimmed };
+}
+
+/** GitHub App client ids start with "Iv"; OAuth App ids start with "Ov" or are plain hex. */
+export function isGitHubAppClientId(clientId: string): boolean {
+  return clientId.startsWith('Iv');
 }
 
 export function loadCustomDeviceClientId(): string {
@@ -74,7 +88,9 @@ export function loadCustomDeviceClientId(): string {
   }
 }
 
-export function saveCustomDeviceClientId(raw: string): { ok: true; value: string } | { ok: false; error: string } {
+export function saveCustomDeviceClientId(
+  raw: string,
+): { ok: true; value: string } | { ok: false; error: string } {
   const check = validateGitHubClientId(raw);
   if (!check.ok) return check;
   try {
@@ -110,73 +126,76 @@ async function persistNativeSession(session: StoredDeviceSession): Promise<void>
   sessionLoaded = true;
   if (!Capacitor.isNativePlatform()) return;
   try {
-    await Filesystem.writeFile({
-      path: DEVICE_SESSION_FILE,
-      data: JSON.stringify(session),
+    await ArtefaktNative.secureSet({ key: SESSION_KEY, value: JSON.stringify(session) });
+  } catch {
+    // Keep the session in memory; the user signs in again after a restart.
+  }
+}
+
+function parseStoredSession(text: string): StoredDeviceSession | null {
+  try {
+    const parsed = JSON.parse(text) as Partial<StoredDeviceSession>;
+    if (!parsed.accessToken || typeof parsed.user?.login !== 'string') return null;
+    const { user } = parsed;
+    return {
+      accessToken: parsed.accessToken,
+      user: {
+        login: user.login,
+        name: user.name ?? null,
+        avatar_url: user.avatar_url || '',
+        html_url: user.html_url || `https://github.com/${user.login}`,
+      },
+      connectedAt: parsed.connectedAt || new Date().toISOString(),
+      clientId: parsed.clientId,
+      refreshToken: parsed.refreshToken,
+      expiresAt: parsed.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function deleteLegacySession(): Promise<void> {
+  await Filesystem.deleteFile({ path: LEGACY_SESSION_FILE, directory: Directory.Data }).catch(
+    () => {},
+  );
+}
+
+async function takeLegacySession(): Promise<StoredDeviceSession | null> {
+  try {
+    const read = await Filesystem.readFile({
+      path: LEGACY_SESSION_FILE,
       directory: Directory.Data,
       encoding: Encoding.UTF8,
-      recursive: true,
     });
+    return typeof read.data === 'string' ? parseStoredSession(read.data) : null;
   } catch {
-    // Keep session in memory even if filesystem write fails
+    return null;
   }
 }
 
 export async function restoreDeviceSession(): Promise<GitHubUser | null> {
-  if (sessionLoaded) {
+  if (sessionLoaded || !Capacitor.isNativePlatform()) {
     return memorySession?.user ?? null;
   }
   sessionLoaded = true;
 
-  if (!Capacitor.isNativePlatform()) {
-    return memorySession?.user ?? null;
+  const stored = await ArtefaktNative.secureGet({ key: SESSION_KEY }).catch(() => null);
+  memorySession = stored?.value ? parseStoredSession(stored.value) : null;
+  if (!memorySession) {
+    const legacy = await takeLegacySession();
+    if (legacy) await persistNativeSession(legacy);
   }
-
-  try {
-    const read = await Filesystem.readFile({
-      path: DEVICE_SESSION_FILE,
-      directory: Directory.Data,
-      encoding: Encoding.UTF8,
-    });
-    const text = typeof read.data === 'string' ? read.data : '';
-    if (!text) return null;
-    const parsed = JSON.parse(text) as Partial<StoredDeviceSession>;
-    if (
-      typeof parsed.accessToken === 'string' &&
-      parsed.accessToken.length > 0 &&
-      parsed.user &&
-      typeof parsed.user.login === 'string'
-    ) {
-      memorySession = {
-        accessToken: parsed.accessToken,
-        user: {
-          login: parsed.user.login,
-          name: parsed.user.name ?? null,
-          avatar_url: parsed.user.avatar_url || '',
-          html_url: parsed.user.html_url || `https://github.com/${parsed.user.login}`,
-        },
-        connectedAt: parsed.connectedAt || new Date().toISOString(),
-      };
-      return memorySession.user;
-    }
-  } catch {
-    // No saved session yet
-  }
-  return null;
+  await deleteLegacySession();
+  return memorySession?.user ?? null;
 }
 
 export async function clearDeviceSession(): Promise<void> {
   memorySession = null;
   sessionLoaded = true;
   if (!Capacitor.isNativePlatform()) return;
-  try {
-    await Filesystem.deleteFile({
-      path: DEVICE_SESSION_FILE,
-      directory: Directory.Data,
-    });
-  } catch {
-    // Ignore if file does not exist
-  }
+  await ArtefaktNative.secureRemove({ key: SESSION_KEY }).catch(() => {});
+  await deleteLegacySession();
 }
 
 function parseJsonData<T>(data: unknown): T | null {
@@ -205,7 +224,9 @@ function isAllowedGitHubVerificationUrl(raw: string): boolean {
   }
 }
 
-export async function requestGitHubDeviceCode(clientIdInput?: string): Promise<DeviceCodeStartResult> {
+export async function requestGitHubDeviceCode(
+  clientIdInput?: string,
+): Promise<DeviceCodeStartResult> {
   const clientId = (clientIdInput ?? getActiveDeviceClientId()).trim();
   const validation = validateGitHubClientId(clientId);
   if (!validation.ok || !validation.value) {
@@ -226,7 +247,11 @@ export async function requestGitHubDeviceCode(clientIdInput?: string): Promise<D
   }
 
   try {
-    const body = `client_id=${encodeURIComponent(validation.value)}&scope=${encodeURIComponent('repo')}`;
+    // GitHub Apps take read-only permissions from their settings and ignore scopes. OAuth Apps
+    // have no read-only scope for private repositories, so they need the broad "repo".
+    const body =
+      `client_id=${encodeURIComponent(validation.value)}` +
+      (isGitHubAppClientId(validation.value) ? '' : '&scope=repo');
     const resp = await CapacitorHttp.post({
       url: 'https://github.com/login/device/code',
       headers: {
@@ -260,7 +285,7 @@ export async function requestGitHubDeviceCode(clientIdInput?: string): Promise<D
         return {
           ok: false,
           error:
-            'W ustawieniach aplikacji GitHub OAuth App musisz zaznaczyć opcję „Enable Device Flow” i zapisać zmiany.',
+            'W ustawieniach aplikacji GitHub musisz zaznaczyć opcję „Enable Device Flow” i zapisać zmiany.',
         };
       }
       if (payload.error === 'Not Found' || payload.error === 'incorrect_client_credentials') {
@@ -292,8 +317,10 @@ export async function requestGitHubDeviceCode(clientIdInput?: string): Promise<D
       deviceCode: payload.device_code,
       userCode: payload.user_code,
       verificationUri: payload.verification_uri,
-      expiresIn: typeof payload.expires_in === 'number' && payload.expires_in > 0 ? payload.expires_in : 900,
-      interval: typeof payload.interval === 'number' && payload.interval >= 5 ? payload.interval : 5,
+      expiresIn:
+        typeof payload.expires_in === 'number' && payload.expires_in > 0 ? payload.expires_in : 900,
+      interval:
+        typeof payload.interval === 'number' && payload.interval >= 5 ? payload.interval : 5,
     };
   } catch {
     return {
@@ -357,6 +384,8 @@ export async function pollGitHubDeviceTokenOnce(
 
     const payload = parseJsonData<{
       access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
       error?: string;
       error_description?: string;
       interval?: number;
@@ -378,6 +407,9 @@ export async function pollGitHubDeviceTokenOnce(
         accessToken: payload.access_token,
         user,
         connectedAt: new Date().toISOString(),
+        clientId,
+        refreshToken: payload.refresh_token,
+        expiresAt: payload.expires_in ? Date.now() + payload.expires_in * 1000 : undefined,
       });
       return { status: 'connected', user };
     }
@@ -388,7 +420,10 @@ export async function pollGitHubDeviceTokenOnce(
       case 'slow_down':
         return {
           status: 'pending',
-          interval: typeof payload.interval === 'number' && payload.interval > 0 ? payload.interval : undefined,
+          interval:
+            typeof payload.interval === 'number' && payload.interval > 0
+              ? payload.interval
+              : undefined,
         };
       case 'expired_token':
         return { status: 'expired', error: 'Kod wygasł. Wygeneruj nowy kod logowania.' };
@@ -402,11 +437,62 @@ export async function pollGitHubDeviceTokenOnce(
       default:
         return {
           status: 'error',
-          error: payload.error_description || payload.error || 'Nie udało się zakończyć logowania GitHub.',
+          error:
+            payload.error_description ||
+            payload.error ||
+            'Nie udało się zakończyć logowania GitHub.',
         };
     }
   } catch {
     // Transient network hiccup while user is switching back from browser — keep polling
     return { status: 'pending' };
   }
+}
+
+let refreshInFlight: Promise<void> | null = null;
+
+async function refreshSession(session: StoredDeviceSession): Promise<void> {
+  try {
+    // Tokens issued through Device Flow are refreshed without a client secret.
+    const resp = await CapacitorHttp.post({
+      url: 'https://github.com/login/oauth/access_token',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      data:
+        `client_id=${encodeURIComponent(session.clientId ?? '')}` +
+        '&grant_type=refresh_token' +
+        `&refresh_token=${encodeURIComponent(session.refreshToken ?? '')}`,
+      connectTimeout: 12_000,
+      readTimeout: 12_000,
+    });
+    const payload = parseJsonData<{
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    }>(resp.data);
+    // Signed out in the meantime: do not bring the session back.
+    if (!payload?.access_token || memorySession !== session) return;
+    await persistNativeSession({
+      ...session,
+      accessToken: payload.access_token,
+      refreshToken: payload.refresh_token ?? session.refreshToken,
+      expiresAt: payload.expires_in ? Date.now() + payload.expires_in * 1000 : undefined,
+    });
+  } catch {
+    // Offline: the old token is tried and GitHub's 401 asks the user to sign in again.
+  }
+}
+
+/** Renews an expiring GitHub App token. Call before using getDeviceAccessToken(). */
+export async function ensureFreshSession(): Promise<void> {
+  const session = memorySession;
+  if (!session?.refreshToken || !session.expiresAt || !session.clientId) return;
+  if (session.expiresAt - Date.now() > REFRESH_MARGIN_MS) return;
+  // Refresh tokens are single use, so parallel requests must share one refresh.
+  refreshInFlight ??= refreshSession(session).finally(() => {
+    refreshInFlight = null;
+  });
+  await refreshInFlight;
 }

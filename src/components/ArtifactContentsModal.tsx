@@ -10,140 +10,59 @@ import {
   X,
 } from 'lucide-react';
 import type { ArtifactContentsResponse, ArtifactItem } from '../types/github';
-import { apiUrl } from '../lib/apiBase';
 import { formatBytes } from '../lib/formatters';
-import { supportsFileWebShare } from '../lib/folderUnzip';
-import { inspectArtifactContentsDirect } from '../lib/directGithubClient';
+import {
+  canShareFiles,
+  describeFileError,
+  inspectArtifact,
+  type FileRequest,
+} from '../lib/fileActions';
 
 interface ArtifactContentsModalProps {
-  artifact: ArtifactItem | null;
-  useDirectMode: boolean;
+  artifact: ArtifactItem;
   onClose: () => void;
-  onDownloadUrl: (downloadUrl: string, fallbackFilename: string) => Promise<void>;
-  onShareUrl: (downloadUrl: string, fallbackFilename: string) => Promise<void>;
-  onDownloadDirectEntry: (
-    artifact: ArtifactItem,
-    entryPath?: string,
-  ) => Promise<void>;
-  onShareDirectEntry: (
-    artifact: ArtifactItem,
-    entryPath?: string,
-  ) => Promise<void>;
+  onDownload: (artifact: ArtifactItem, request: FileRequest) => Promise<void>;
+  onShare: (artifact: ArtifactItem, request: FileRequest) => Promise<void>;
 }
 
 export function ArtifactContentsModal({
   artifact,
-  useDirectMode,
   onClose,
-  onDownloadUrl,
-  onShareUrl,
-  onDownloadDirectEntry,
-  onShareDirectEntry,
+  onDownload,
+  onShare,
 }: ArtifactContentsModalProps) {
   const [data, setData] = useState<ArtifactContentsResponse | null>(null);
-  const [loading, setLoading] = useState(false);
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const canShareFiles = supportsFileWebShare();
+  const loading = !data && !error;
+  const canShare = canShareFiles();
 
   useEffect(() => {
-    if (!artifact) {
-      setData(null);
-      setError(null);
-      return;
-    }
-
-    let cancelled = false;
-    const loadContents = async () => {
-      setLoading(true);
-      setError(null);
-      setData(null);
-      try {
-        if (useDirectMode) {
-          const direct = await inspectArtifactContentsDirect(artifact);
-          if (cancelled) return;
-          if (!direct.ok) {
-            setError(direct.error);
-            return;
-          }
-          setData(direct.data);
-          return;
-        }
-
-        const resp = await fetch(
-          apiUrl(
-            `/api/github/repos/${encodeURIComponent(artifact.owner)}/${encodeURIComponent(artifact.repo)}/artifacts/${artifact.id}/contents`,
-          ),
-          { credentials: 'include' },
-        );
-        const json = (await resp.json()) as ArtifactContentsResponse & { error?: string };
-        if (cancelled) return;
-        if (!resp.ok) {
-          setError(json.error || 'Nie udało się odczytać zawartości archiwum.');
-          return;
-        }
-        setData(json);
-      } catch {
-        if (!cancelled) {
-          setError('Błąd połączenia podczas odczytu archiwum ZIP.');
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    };
-
-    void loadContents();
-    return () => {
-      cancelled = true;
-    };
-  }, [artifact, useDirectMode]);
+    const controller = new AbortController();
+    setData(null);
+    setError(null);
+    inspectArtifact(artifact, controller.signal)
+      .then((contents) => {
+        if (!controller.signal.aborted) setData(contents);
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) setError(describeFileError(err));
+      });
+    return () => controller.abort();
+  }, [artifact]);
 
   useEffect(() => {
-    if (!artifact) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [artifact, onClose]);
+  }, [onClose]);
 
-  if (!artifact) return null;
-
-  const rawZipHref = apiUrl(artifact.directDownloadPath);
-
-  const handleTriggerDownload = async (
-    key: string,
-    url: string,
-    fileName: string,
-    entryPath?: string,
-  ) => {
+  const run = async (key: string, action: () => Promise<void>) => {
     setBusyPath(key);
     try {
-      if (useDirectMode) {
-        await onDownloadDirectEntry(artifact, entryPath);
-      } else {
-        await onDownloadUrl(url, fileName);
-      }
-    } finally {
-      setBusyPath(null);
-    }
-  };
-
-  const handleTriggerShare = async (
-    key: string,
-    url: string,
-    fileName: string,
-    entryPath?: string,
-  ) => {
-    setBusyPath(`share:${key}`);
-    try {
-      if (useDirectMode) {
-        await onShareDirectEntry(artifact, entryPath);
-      } else {
-        await onShareUrl(url, fileName);
-      }
+      await action();
     } finally {
       setBusyPath(null);
     }
@@ -191,7 +110,7 @@ export function ArtifactContentsModal({
             <div className="flex flex-col items-center justify-center gap-2.5 py-12 text-center">
               <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
               <p className="text-sm text-slate-600 dark:text-zinc-300">
-                Rozpakowywanie listy plików z GitHub Actions...
+                Odczytywanie listy plików...
               </p>
             </div>
           ) : error ? (
@@ -219,7 +138,6 @@ export function ArtifactContentsModal({
 
               <ul className="divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 dark:divide-zinc-800/90 dark:border-zinc-800/90">
                 {data.entries.map((entry) => {
-                  const singleFileHref = `${rawZipHref}?file=${encodeURIComponent(entry.path)}`;
                   const isDownloading = busyPath === entry.path;
                   const isSharing = busyPath === `share:${entry.path}`;
 
@@ -263,16 +181,13 @@ export function ArtifactContentsModal({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {canShareFiles && (
+                        {canShare && (
                           <button
                             type="button"
                             disabled={Boolean(busyPath)}
                             onClick={() =>
-                              void handleTriggerShare(
-                                entry.path,
-                                singleFileHref,
-                                entry.fileName,
-                                entry.path,
+                              void run(`share:${entry.path}`, () =>
+                                onShare(artifact, { entryPath: entry.path }),
                               )
                             }
                             className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:min-h-0 sm:min-w-0 sm:h-8 sm:w-8 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
@@ -290,11 +205,8 @@ export function ArtifactContentsModal({
                           type="button"
                           disabled={Boolean(busyPath)}
                           onClick={() =>
-                            void handleTriggerDownload(
-                              entry.path,
-                              singleFileHref,
-                              entry.fileName,
-                              entry.path,
+                            void run(entry.path, () =>
+                              onDownload(artifact, { entryPath: entry.path }),
                             )
                           }
                           className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50 sm:min-h-0 sm:h-8 ${
@@ -324,9 +236,7 @@ export function ArtifactContentsModal({
           <button
             type="button"
             disabled={Boolean(busyPath)}
-            onClick={() =>
-              void handleTriggerDownload('__raw_zip__', rawZipHref, `${artifact.name}.zip`)
-            }
+            onClick={() => void run('__raw_zip__', () => onDownload(artifact, { rawZip: true }))}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:min-h-0 sm:h-9 dark:border-zinc-800 dark:bg-black dark:text-zinc-200 dark:hover:bg-zinc-900"
           >
             <FileArchive className="h-3.5 w-3.5" />
