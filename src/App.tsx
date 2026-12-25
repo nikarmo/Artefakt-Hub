@@ -60,6 +60,7 @@ import { useBuildNotifications } from './hooks/useBuildNotifications';
 import { useDownloads } from './hooks/useDownloads';
 import { useGitHubSession } from './hooks/useGitHubSession';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { useRefreshPhase } from './hooks/useRefreshPhase';
 import { useSharedText } from './hooks/useSharedText';
 import { AddRepoModal } from './components/AddRepoModal';
 import { AndroidCompanionHint } from './components/AndroidCompanionHint';
@@ -73,6 +74,7 @@ import { GitHubSetupView } from './components/GitHubSetupView';
 import { BottomTabBar, LandscapeRail, type ActiveSection } from './components/MobileNavigation';
 import { LinkAppModal } from './components/LinkAppModal';
 import { OfflineBanner } from './components/OfflineBanner';
+import { PullToRefresh } from './components/PullToRefresh';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RefreshButton } from './components/RefreshButton';
 import { ReleasesView } from './components/ReleasesView';
@@ -152,6 +154,10 @@ export default function App() {
   );
   const updatedAt =
     (selectedRepoFilter && repoUpdatedAt[selectedRepoFilter.toLowerCase()]) || listUpdatedAt;
+  const refreshPhase = useRefreshPhase(
+    loading,
+    Math.max(listUpdatedAt ?? 0, ...Object.values(repoUpdatedAt)),
+  );
   const downloads = useDownloads({
     settings: unzipSettings,
     directoryHandle,
@@ -635,7 +641,7 @@ export default function App() {
 
             <RefreshButton
               loading={loading}
-              updatedAt={Math.max(listUpdatedAt ?? 0, ...Object.values(repoUpdatedAt))}
+              phase={refreshPhase}
               disabled={trackedRepos.length === 0}
               onClick={refresh}
             />
@@ -660,6 +666,19 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        <PullToRefresh
+          enabled={
+            activeSection !== 'setup' &&
+            trackedRepos.length > 0 &&
+            !mobileMenuOpen &&
+            !addModalOpen &&
+            !linkingRepo &&
+            !inspectingArtifact
+          }
+          phase={refreshPhase}
+          onRefresh={refresh}
+        />
 
         {/* Main Workspace Viewport */}
         <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-4 pt-5 pb-24 sm:space-y-6 sm:px-6 sm:pt-6 sm:pb-24 lg:pb-8 landscape-compact:space-y-3.5 landscape-compact:px-4 landscape-compact:pt-3 landscape-compact:pb-5">
