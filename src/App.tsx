@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
-import { AlertTriangle, Menu, Moon, Plus, RefreshCw, Sun } from 'lucide-react';
+import { AlertTriangle, Menu, Moon, Plus, Sun } from 'lucide-react';
 import type { ArtifactItem, GitHubUser, RepoArtifactsResult, TrackedRepo } from './types/github';
 import { formatRelativeTime, getExpiryInfo } from './lib/formatters';
 import {
@@ -60,6 +60,7 @@ import { useBuildNotifications } from './hooks/useBuildNotifications';
 import { useDownloads } from './hooks/useDownloads';
 import { useGitHubSession } from './hooks/useGitHubSession';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { useRefreshPhase } from './hooks/useRefreshPhase';
 import { useSharedText } from './hooks/useSharedText';
 import { AddRepoModal } from './components/AddRepoModal';
 import { AndroidCompanionHint } from './components/AndroidCompanionHint';
@@ -73,7 +74,9 @@ import { GitHubSetupView } from './components/GitHubSetupView';
 import { BottomTabBar, LandscapeRail, type ActiveSection } from './components/MobileNavigation';
 import { LinkAppModal } from './components/LinkAppModal';
 import { OfflineBanner } from './components/OfflineBanner';
+import { PullToRefresh } from './components/PullToRefresh';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { RefreshButton } from './components/RefreshButton';
 import { ReleasesView } from './components/ReleasesView';
 import { Sidebar } from './components/Sidebar';
 import { SummaryStrip, type SummaryStats } from './components/SummaryStrip';
@@ -151,6 +154,10 @@ export default function App() {
   );
   const updatedAt =
     (selectedRepoFilter && repoUpdatedAt[selectedRepoFilter.toLowerCase()]) || listUpdatedAt;
+  const refreshPhase = useRefreshPhase(
+    loading,
+    Math.max(listUpdatedAt ?? 0, ...Object.values(repoUpdatedAt)),
+  );
   const downloads = useDownloads({
     settings: unzipSettings,
     directoryHandle,
@@ -632,17 +639,12 @@ export default function App() {
               <PWAInstallButton variant="compact" />
             </div>
 
-            <button
-              type="button"
-              onClick={() => refresh()}
-              disabled={loading || trackedRepos.length === 0}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:px-3 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
-              title="Odśwież listę artefaktów z GitHub Actions"
-              aria-label="Odśwież artefakty"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Odśwież</span>
-            </button>
+            <RefreshButton
+              loading={loading}
+              phase={refreshPhase}
+              disabled={trackedRepos.length === 0}
+              onClick={refresh}
+            />
 
             <button
               type="button"
@@ -664,6 +666,19 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        <PullToRefresh
+          enabled={
+            activeSection !== 'setup' &&
+            trackedRepos.length > 0 &&
+            !mobileMenuOpen &&
+            !addModalOpen &&
+            !linkingRepo &&
+            !inspectingArtifact
+          }
+          phase={refreshPhase}
+          onRefresh={refresh}
+        />
 
         {/* Main Workspace Viewport */}
         <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-4 pt-5 pb-24 sm:space-y-6 sm:px-6 sm:pt-6 sm:pb-24 lg:pb-8 landscape-compact:space-y-3.5 landscape-compact:px-4 landscape-compact:pt-3 landscape-compact:pb-5">
