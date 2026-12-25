@@ -169,6 +169,7 @@ export async function shareBackupFile(content: string): Promise<void> {
   await ArtefaktNative.shareFile({ path, mime: 'application/json' });
 }
 
-export async function readBackupFile(file: File): Promise<Backup | null> {
-  return file.size > MAX_BACKUP_BYTES ? null : parseBackup(await file.text());
+/** Text of the file, or null when it is too big or cannot be read. */
+export async function readBackupFile(file: File): Promise<string | null> {
+  return file.size > MAX_BACKUP_BYTES ? null : file.text().catch(() => null);
 }

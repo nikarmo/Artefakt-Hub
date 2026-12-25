@@ -20,11 +20,13 @@ import {
 import { loadInstallRecords, saveInstallRecords } from './lib/appUpdates';
 import {
   createBackup,
+  parseBackup,
   readBackupFile,
   restoreRepos,
   saveBackupFile,
   shareBackupFile,
 } from './lib/backup';
+import { encryptBackup } from './lib/backupCrypto';
 import type { SharedRepo } from './lib/sharedLink';
 import { canShareFiles } from './lib/fileActions';
 import { loadTheme, loadTrackedRepos, saveTheme, saveTrackedRepos } from './lib/storage';
@@ -300,16 +302,25 @@ export default function App() {
     setAddModalOpen(true);
   });
 
-  const backupContent = () =>
-    createBackup({ repos: trackedRepos, settings: unzipSettings, installs: loadInstallRecords() });
-  const handleSaveBackup = () =>
-    saveBackupFile(backupContent())
+  const backupContent = async (password: string) => {
+    const content = createBackup({
+      repos: trackedRepos,
+      settings: unzipSettings,
+      installs: loadInstallRecords(),
+    });
+    return password ? encryptBackup(content, password) : content;
+  };
+  const handleSaveBackup = (password: string) =>
+    backupContent(password)
+      .then(saveBackupFile)
       .then(showToast)
       .catch(() => showToast('Nie udało się zapisać kopii.'));
-  const handleShareBackup = () =>
-    shareBackupFile(backupContent()).catch(() => showToast('Nie udało się udostępnić kopii.'));
-  const handleRestoreBackup = async (file: File) => {
-    const backup = await readBackupFile(file).catch(() => null);
+  const handleShareBackup = (password: string) =>
+    backupContent(password)
+      .then(shareBackupFile)
+      .catch(() => showToast('Nie udało się udostępnić kopii.'));
+  const handleRestoreBackup = (content: string | null) => {
+    const backup = content === null ? null : parseBackup(content);
     if (!backup) {
       showToast('To nie jest kopia zapasowa ArtefaktHub.');
       return;
@@ -672,6 +683,7 @@ export default function App() {
                   onSave={handleSaveBackup}
                   onShare={handleShareBackup}
                   onRestore={handleRestoreBackup}
+                  readFile={readBackupFile}
                 />
               }
               notificationsEnabled={notifications.enabled}

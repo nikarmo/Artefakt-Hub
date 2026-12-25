@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { apkAbis, installableApks, matchApks } from '../src/lib/apkMatch.ts';
 import { findUpdates, type InstallRecord } from '../src/lib/appUpdates.ts';
 import { createBackup, parseBackup, restoreRepos } from '../src/lib/backup.ts';
+import { decryptBackup, encryptBackup, isEncryptedBackup } from '../src/lib/backupCrypto.ts';
 import { parseInline, parseMarkdown } from '../src/lib/markdown.ts';
 import { sortPinned } from '../src/lib/releases.ts';
 import { findSharedRepo } from '../src/lib/sharedLink.ts';
@@ -223,4 +224,20 @@ it('keeps checksums and notes from GitHub', async () => {
   );
   expect(result.releaseNotes).toEqual({ v1: 'Opis' });
   expect(result.artifacts[0].digest).toBe('sha256:ab');
+});
+
+it('protects the backup with a password', async () => {
+  const plain = createBackup({ repos: [repo('me/tajne-ąę')], settings: {}, installs: [] });
+  const locked = await encryptBackup(plain, 'zażółć gęślą');
+  expect(locked).not.toContain('tajne');
+  expect(isEncryptedBackup(locked)).toBe(true);
+  expect(isEncryptedBackup(plain)).toBe(false);
+  expect(parseBackup(locked)).toBeNull();
+  expect(await decryptBackup(locked, 'zażółć gęślą'.normalize('NFD'))).toBe(plain);
+  expect(await decryptBackup(locked, 'inne hasło')).toBeNull();
+  const file = JSON.parse(locked) as { data: string; iterations: number };
+  const damaged = { ...file, data: `AAAA${file.data.slice(4)}` };
+  expect(await decryptBackup(JSON.stringify(damaged), 'zażółć gęślą')).toBeNull();
+  expect(isEncryptedBackup(JSON.stringify({ ...file, iterations: 1e12 }))).toBe(false);
+  expect(await encryptBackup(plain, 'zażółć gęślą')).not.toBe(locked);
 });
