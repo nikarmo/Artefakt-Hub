@@ -42,6 +42,7 @@ interface ArtefaktNativePlugin {
     truncated: boolean;
   }>;
   extractZipEntry(options: { path: string; entry: string; target: string }): Promise<void>;
+  shareText(options: { text: string; subject: string }): Promise<void>;
   shareFile(options: { path: string; mime: string }): Promise<void>;
   installApk(options: { path: string }): Promise<{ needsPermission: boolean }>;
   getApkInfo(options: { path: string }): Promise<AppVersion>;
