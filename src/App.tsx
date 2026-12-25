@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
-import { AlertTriangle, Menu, Moon, Plus, RefreshCw, Sun } from 'lucide-react';
+import { AlertTriangle, Menu, Moon, Plus, Sun } from 'lucide-react';
 import type { ArtifactItem, GitHubUser, RepoArtifactsResult, TrackedRepo } from './types/github';
 import { formatRelativeTime, getExpiryInfo } from './lib/formatters';
 import {
@@ -74,6 +74,7 @@ import { BottomTabBar, LandscapeRail, type ActiveSection } from './components/Mo
 import { LinkAppModal } from './components/LinkAppModal';
 import { OfflineBanner } from './components/OfflineBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { RefreshButton } from './components/RefreshButton';
 import { ReleasesView } from './components/ReleasesView';
 import { Sidebar } from './components/Sidebar';
 import { SummaryStrip, type SummaryStats } from './components/SummaryStrip';
@@ -632,17 +633,12 @@ export default function App() {
               <PWAInstallButton variant="compact" />
             </div>
 
-            <button
-              type="button"
-              onClick={() => refresh()}
-              disabled={loading || trackedRepos.length === 0}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:px-3 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-900"
-              title="Odśwież listę artefaktów z GitHub Actions"
-              aria-label="Odśwież artefakty"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Odśwież</span>
-            </button>
+            <RefreshButton
+              loading={loading}
+              updatedAt={Math.max(listUpdatedAt ?? 0, ...Object.values(repoUpdatedAt))}
+              disabled={trackedRepos.length === 0}
+              onClick={refresh}
+            />
 
             <button
               type="button"
