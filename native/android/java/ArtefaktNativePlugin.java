@@ -2,6 +2,7 @@ package app.artefakthub.android;
 
 import android.Manifest;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -240,6 +241,26 @@ public class ArtefaktNativePlugin extends Plugin {
                 call.reject("Nie udało się rozpakować pliku z archiwum ZIP.", e);
             }
         });
+    }
+
+    @PluginMethod
+    public void shareText(PluginCall call) {
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, call.getString("subject", ""))
+                .putExtra(Intent.EXTRA_TEXT, call.getString("text", ""));
+            Intent chooser = Intent.createChooser(send, null);
+            // ArtefaktHub accepts text too, but sending it to itself makes no sense.
+            chooser.putExtra(
+                Intent.EXTRA_EXCLUDE_COMPONENTS,
+                new ComponentName[] { getActivity().getComponentName() }
+            );
+            getActivity().startActivity(chooser);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Nie udało się otworzyć okna udostępniania.", e);
+        }
     }
 
     @PluginMethod

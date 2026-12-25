@@ -156,17 +156,33 @@ export async function saveBackupFile(content: string): Promise<string> {
   return `Zapisano kopię: ${name}`;
 }
 
-/** Android share sheet, e.g. to a cloud drive. */
-export async function shareBackupFile(content: string): Promise<void> {
-  const path = `downloads/backup/${backupName()}`;
-  await Filesystem.writeFile({
-    path,
-    data: content,
-    directory: Directory.Cache,
-    encoding: Encoding.UTF8,
-    recursive: true,
-  });
-  await ArtefaktNative.shareFile({ path, mime: 'application/json' });
+/** Message for an e-mail or a note; the encrypted part is found again even inside other text. */
+export function backupMessage(encryptedText: string): string {
+  const date = new Date().toLocaleDateString('pl-PL');
+  return `Kopia zapasowa ArtefaktHub, ${date}. Skopiuj całą wiadomość i wklej ją w aplikacji: Ustawienia, Kopia zapasowa, Wklej tekst. Potrzebne będzie hasło.\n\n${encryptedText}`;
+}
+
+/** Resolves with a message for the user, or null when the share sheet says enough. */
+export async function shareBackupText(message: string): Promise<string | null> {
+  if (isNativeCapacitorApp()) {
+    await ArtefaktNative.shareText({ text: message, subject: 'Kopia zapasowa ArtefaktHub' });
+    return null;
+  }
+  if (typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title: 'Kopia zapasowa ArtefaktHub', text: message });
+      return null;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return null;
+      // Encrypting took too long for the browser to accept sharing: copy instead.
+    }
+  }
+  return copyBackupText(message);
+}
+
+export async function copyBackupText(message: string): Promise<string> {
+  await navigator.clipboard.writeText(message);
+  return 'Skopiowano zaszyfrowaną kopię. Wklej ją do maila lub notatki.';
 }
 
 /** Text of the file, or null when it is too big or cannot be read. */

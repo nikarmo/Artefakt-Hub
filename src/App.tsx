@@ -24,10 +24,17 @@ import {
   readBackupFile,
   restoreRepos,
   saveBackupFile,
-  shareBackupFile,
+  shareBackupText,
+  copyBackupText,
+  backupMessage,
 } from './lib/backup';
-import { encryptBackup } from './lib/backupCrypto';
-import type { SharedRepo } from './lib/sharedLink';
+import {
+  encryptBackup,
+  encryptBackupAsText,
+  isCutBackup,
+  isEncryptedBackup,
+} from './lib/backupCrypto';
+import { findSharedRepo, type SharedRepo } from './lib/sharedLink';
 import { canShareFiles } from './lib/fileActions';
 import { loadTheme, loadTrackedRepos, saveTheme, saveTrackedRepos } from './lib/storage';
 import {
@@ -48,7 +55,7 @@ import { useBuildNotifications } from './hooks/useBuildNotifications';
 import { useDownloads } from './hooks/useDownloads';
 import { useGitHubSession } from './hooks/useGitHubSession';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
-import { useSharedRepo } from './hooks/useSharedRepo';
+import { useSharedText } from './hooks/useSharedText';
 import { AddRepoModal } from './components/AddRepoModal';
 import { AndroidCompanionHint } from './components/AndroidCompanionHint';
 import { AppsGroupedView } from './components/AppsGroupedView';
@@ -90,6 +97,8 @@ export default function App() {
   const [releaseFilters, setReleaseFilters] = useState<ArtifactFilters>(DEFAULT_RELEASE_FILTERS);
   const [toast, setToast] = useState<Toast | null>(null);
   const [sharedRepo, setSharedRepo] = useState<SharedRepo | null>(null);
+  /** Backup text received from another app. */
+  const [incomingBackup, setIncomingBackup] = useState<{ text: string } | null>(null);
   const [linkingRepo, setLinkingRepo] = useState<TrackedRepo | null>(null);
   const [deviceAbis, setDeviceAbis] = useState<string[]>([]);
   const [unzipSettings, setUnzipSettings] = useState<UnzipFolderSettings>(loadUnzipSettings);
@@ -202,6 +211,7 @@ export default function App() {
     [refreshRepo, trackedRepos],
   );
 
+  const clearIncomingBackup = useCallback(() => setIncomingBackup(null), []);
   const closeLinking = useCallback(() => setLinkingRepo(null), []);
   const openAddModal = useCallback(() => {
     setSharedRepo(null);
@@ -284,8 +294,15 @@ export default function App() {
       prev.map((repo) => (repo.fullName === fullName ? { ...repo, ...changes } : repo)),
     );
 
-  useSharedRepo((shared) => {
+  useSharedText((text) => {
     setMobileMenuOpen(false);
+    if (isEncryptedBackup(text) || isCutBackup(text)) {
+      setAddModalOpen(false);
+      navigate('setup');
+      setIncomingBackup({ text });
+      return;
+    }
+    const shared = findSharedRepo(text);
     if (!shared) {
       showToast('Udostępniony tekst nie zawiera adresu repozytorium GitHub.');
       return;
@@ -302,27 +319,43 @@ export default function App() {
     setAddModalOpen(true);
   });
 
-  const backupContent = async (password: string) => {
-    const content = createBackup({
+  const backupContent = () =>
+    createBackup({
       repos: trackedRepos,
       settings: unzipSettings,
       installs: loadInstallRecords(),
     });
-    return password ? encryptBackup(content, password) : content;
+  const handleSaveBackup = async (password: string) => {
+    try {
+      const content = backupContent();
+      showToast(await saveBackupFile(password ? await encryptBackup(content, password) : content));
+    } catch {
+      showToast('Nie udało się zapisać kopii.');
+    }
   };
-  const handleSaveBackup = (password: string) =>
-    backupContent(password)
-      .then(saveBackupFile)
-      .then(showToast)
-      .catch(() => showToast('Nie udało się zapisać kopii.'));
-  const handleShareBackup = (password: string) =>
-    backupContent(password)
-      .then(shareBackupFile)
-      .catch(() => showToast('Nie udało się udostępnić kopii.'));
+  const handleSendBackup = async (password: string, target: 'share' | 'copy') => {
+    try {
+      const message = backupMessage(await encryptBackupAsText(backupContent(), password));
+      const result = await (target === 'share'
+        ? shareBackupText(message)
+        : copyBackupText(message));
+      if (result) showToast(result);
+    } catch {
+      showToast(
+        target === 'share'
+          ? 'Nie udało się udostępnić kopii.'
+          : 'Nie udało się skopiować kopii do schowka.',
+      );
+    }
+  };
   const handleRestoreBackup = (content: string | null) => {
     const backup = content === null ? null : parseBackup(content);
     if (!backup) {
-      showToast('To nie jest kopia zapasowa ArtefaktHub.');
+      showToast(
+        content && isCutBackup(content)
+          ? 'Tekst kopii jest niepełny. Skopiuj całą wiadomość, razem z nawiasem ] na końcu.'
+          : 'To nie jest kopia zapasowa ArtefaktHub.',
+      );
       return;
     }
     const previous = {
@@ -679,9 +712,10 @@ export default function App() {
               directoryName={directoryHandle?.name ?? null}
               backup={
                 <BackupSection
-                  canShare={isNativeCapacitorApp()}
+                  incoming={incomingBackup}
+                  onIncomingTaken={clearIncomingBackup}
                   onSave={handleSaveBackup}
-                  onShare={handleShareBackup}
+                  onSend={handleSendBackup}
                   onRestore={handleRestoreBackup}
                   readFile={readBackupFile}
                 />

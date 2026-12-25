@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { apkAbis, installableApks, matchApks } from '../src/lib/apkMatch.ts';
 import { findUpdates, versionLabel, type InstallRecord } from '../src/lib/appUpdates.ts';
-import { createBackup, parseBackup, restoreRepos } from '../src/lib/backup.ts';
-import { decryptBackup, encryptBackup, isEncryptedBackup } from '../src/lib/backupCrypto.ts';
+import { backupMessage, createBackup, parseBackup, restoreRepos } from '../src/lib/backup.ts';
+import {
+  decryptBackup,
+  encryptBackup,
+  encryptBackupAsText,
+  isCutBackup,
+  isEncryptedBackup,
+} from '../src/lib/backupCrypto.ts';
 import { parseInline, parseMarkdown } from '../src/lib/markdown.ts';
 import { sortPinned } from '../src/lib/releases.ts';
 import { findSharedRepo } from '../src/lib/sharedLink.ts';
@@ -315,4 +321,28 @@ describe('frequent builds of one app', () => {
     expect(versionLabel(b24)).toBe('v1.8.0-b24');
     expect(versionLabel(build('nightly', 'main', 1))).toBe('Hub-android-nightly');
   });
+});
+
+it('sends the backup as text that survives e-mails and notes', async () => {
+  const repos = Array.from({ length: 20 }, (_, i) => repo(`owner${i}/tajne-ąę-${i}`));
+  const plain = createBackup({ repos, settings: {}, installs: [] });
+  const message = backupMessage(await encryptBackupAsText(plain, 'dobre hasło'));
+  expect(message).not.toContain('owner1');
+  expect(message.length).toBeLessThan(plain.length);
+  const variants = [
+    message,
+    `Cześć!\r\n${message.replace(/\n/g, '\r\n> ')}\r\n-- \r\nWysłane z Gmaila`,
+    message.replace(/\n/g, ' ').toLowerCase(),
+    message.replace(/(.{20})/g, '$1\u200B').replace(/\[Artefakt.*?:1:/, '[ArtefaktHub:1:'),
+  ];
+  for (const text of variants) {
+    expect(isEncryptedBackup(text)).toBe(true);
+    expect(await decryptBackup(text, 'dobre hasło')).toBe(plain);
+  }
+  expect(await decryptBackup(message, 'złe hasło!')).toBeNull();
+  const cut = message.slice(0, -40);
+  expect(isEncryptedBackup(cut)).toBe(false);
+  expect(isCutBackup(cut)).toBe(true);
+  expect(isCutBackup(message)).toBe(false);
+  expect(isCutBackup('https://github.com/a/b')).toBe(false);
 });

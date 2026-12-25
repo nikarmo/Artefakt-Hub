@@ -1,12 +1,15 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
-import { Download, Eye, EyeOff, Loader2, Share2, Upload } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { ClipboardPaste, Copy, Download, Eye, EyeOff, Loader2, Share2, Upload } from 'lucide-react';
 import { MIN_PASSWORD_LENGTH, decryptBackup, isEncryptedBackup } from '../lib/backupCrypto';
 
 interface BackupSectionProps {
-  canShare: boolean;
+  /** Backup text received from another app. */
+  incoming: { text: string } | null;
+  onIncomingTaken: () => void;
   /** An empty password saves a readable file. */
   onSave: (password: string) => Promise<void>;
-  onShare: (password: string) => Promise<void>;
+  /** Sends the backup as encrypted text. */
+  onSend: (password: string, target: 'share' | 'copy') => Promise<void>;
   /** Content of the chosen file, already decrypted; null when it could not be read. */
   onRestore: (content: string | null) => void;
   readFile: (file: File) => Promise<string | null>;
@@ -78,9 +81,10 @@ function PasswordField({
 }
 
 export function BackupSection({
-  canShare,
+  incoming,
+  onIncomingTaken,
   onSave,
-  onShare,
+  onSend,
   onRestore,
   readFile,
 }: BackupSectionProps) {
@@ -91,6 +95,11 @@ export function BackupSection({
   const [locked, setLocked] = useState<string | null>(null);
   const [unlockPassword, setUnlockPassword] = useState('');
   const [wrongPassword, setWrongPassword] = useState(false);
+  const [pasting, setPasting] = useState(false);
+  const [pasted, setPasted] = useState('');
+  /** Tried to send a readable backup. */
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const section = useRef<HTMLElement>(null);
   const tooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
 
   const run = async (action: () => Promise<void>) => {
@@ -108,11 +117,28 @@ export function BackupSection({
     setWrongPassword(false);
   };
 
-  const openFile = async (file: File) => {
+  const open = (content: string | null) => {
     closeLocked();
-    const content = await readFile(file);
+    setPasting(false);
+    setPasted('');
     if (content && isEncryptedBackup(content)) setLocked(content);
     else onRestore(content);
+  };
+
+  useEffect(() => {
+    if (!incoming) return;
+    onIncomingTaken();
+    open(incoming.text);
+    section.current?.scrollIntoView({ block: 'center' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incoming]);
+
+  const send = (target: 'share' | 'copy') => {
+    if (!password) {
+      setNeedsPassword(true);
+      return;
+    }
+    void run(() => onSend(password, target));
   };
 
   const unlock = (event: FormEvent) => {
@@ -130,10 +156,13 @@ export function BackupSection({
   };
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
+    <section
+      ref={section}
+      className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950"
+    >
       <h2 className="text-base font-semibold">Kopia zapasowa</h2>
       <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
-        Plik zawiera listę repozytoriów (także nazwy prywatnych), powiązane aplikacje i ustawienia
+        Kopia zawiera listę repozytoriów (także nazwy prywatnych), powiązane aplikacje i ustawienia
         pobierania. Nie ma w nim logowania do GitHub.
       </p>
 
@@ -165,22 +194,69 @@ export function BackupSection({
             </button>
           </div>
         </form>
+      ) : pasting ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            open(pasted);
+          }}
+          className="mt-4 space-y-3"
+        >
+          <label className="block text-xs font-medium">
+            Tekst kopii z maila lub notatki
+            <textarea
+              value={pasted}
+              onChange={(event) => setPasted(event.target.value)}
+              rows={5}
+              autoFocus
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Wklej całą wiadomość"
+              className="mt-1.5 block w-full rounded-lg border border-slate-200 bg-white p-3 font-mono text-xs dark:border-zinc-800 dark:bg-black"
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              disabled={!pasted.trim()}
+              className="inline-flex min-h-[44px] items-center rounded-lg bg-blue-600 px-4 text-xs font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
+            >
+              Dalej
+            </button>
+            <button
+              type="button"
+              className={buttonClass}
+              onClick={() => {
+                setPasting(false);
+                setPasted('');
+              }}
+            >
+              Anuluj
+            </button>
+          </div>
+        </form>
       ) : (
         <>
           <div className="mt-4">
             <PasswordField
-              label="Hasło do nowej kopii (opcjonalne)"
+              label="Hasło do nowej kopii"
               value={password}
-              onChange={setPassword}
+              onChange={(value) => {
+                setPassword(value);
+                setNeedsPassword(false);
+              }}
               autoComplete="new-password"
               hint={
                 tooShort
                   ? `Hasło musi mieć co najmniej ${MIN_PASSWORD_LENGTH} znaków.`
-                  : password
-                    ? 'Zapamiętaj je: bez hasła tej kopii nie da się odczytać.'
-                    : 'Bez hasła każdy, kto ma plik, może go odczytać.'
+                  : needsPassword
+                    ? 'Tekst jest zawsze szyfrowany, więc najpierw wpisz hasło.'
+                    : password
+                      ? 'Zapamiętaj je: bez hasła tej kopii nie da się odczytać.'
+                      : 'Wymagane przy tekście. Plik bez hasła może odczytać każdy, kto go ma.'
               }
-              hintIsError={tooShort}
+              hintIsError={tooShort || needsPassword}
             />
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
@@ -188,26 +264,41 @@ export function BackupSection({
               type="button"
               className={buttonClass}
               disabled={busy || tooShort}
+              onClick={() => send('share')}
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />}
+              Udostępnij tekst
+            </button>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={busy || tooShort}
+              onClick={() => send('copy')}
+            >
+              <Copy className="h-4 w-4" />
+              Kopiuj tekst
+            </button>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={busy || tooShort}
               onClick={() => void run(() => onSave(password))}
             >
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Download className="h-4 w-4" />
-              )}
-              Zapisz kopię
+              <Download className="h-4 w-4" />
+              Zapisz plik
             </button>
-            {canShare && (
-              <button
-                type="button"
-                className={buttonClass}
-                disabled={busy || tooShort}
-                onClick={() => void run(() => onShare(password))}
-              >
-                <Share2 className="h-4 w-4" />
-                Udostępnij
-              </button>
-            )}
+          </div>
+          <h3 className="mt-5 text-xs font-medium">Wczytaj kopię</h3>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={busy}
+              onClick={() => setPasting(true)}
+            >
+              <ClipboardPaste className="h-4 w-4" />
+              Wklej tekst
+            </button>
             <button
               type="button"
               className={buttonClass}
@@ -215,7 +306,7 @@ export function BackupSection({
               onClick={() => input.current?.click()}
             >
               <Upload className="h-4 w-4" />
-              Wczytaj kopię
+              Wybierz plik
             </button>
           </div>
         </>
@@ -229,7 +320,7 @@ export function BackupSection({
         onChange={(event) => {
           const file = event.target.files?.[0];
           event.target.value = '';
-          if (file) void openFile(file);
+          if (file) void readFile(file).then(open);
         }}
       />
     </section>

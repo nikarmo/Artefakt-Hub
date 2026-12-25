@@ -15,7 +15,9 @@ W aplikacji Android:
 - w **Aplikacjach** można powiązać repozytorium z aplikacją zainstalowaną z innego źródła, aby
   widzieć jej aktualizacje
 
-**Ustawienia → Kopia zapasowa** zapisuje listę repozytoriów do pliku. Zrób ją przed odinstalowaniem
+**Ustawienia → Kopia zapasowa** zapisuje listę repozytoriów do pliku albo wysyła ją jako zaszyfrowany
+tekst, na przykład do maila lub notatek. Tekst wczytasz przez wklejenie albo **Udostępnij →
+ArtefaktHub**. Zrób ją przed odinstalowaniem
 aplikacji, na przykład przy zmianie klucza podpisu. Plik można zaszyfrować hasłem (AES-256); bez
 tego hasła nie da się go odczytać.
 
