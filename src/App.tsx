@@ -676,7 +676,7 @@ export default function App() {
             !linkingRepo &&
             !inspectingArtifact
           }
-          phase={refreshPhase}
+          loading={loading}
           onRefresh={refresh}
         />
 
