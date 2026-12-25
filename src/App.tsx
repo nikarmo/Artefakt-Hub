@@ -135,6 +135,7 @@ export default function App() {
     loading,
     error,
     refresh,
+    refreshOnOpen,
     refreshRepo,
     forgetResults,
   } = useArtifacts({
@@ -193,11 +194,15 @@ export default function App() {
   }, [toast]);
   useEffect(() => void loadDeviceAbis().then(setDeviceAbis), []);
 
-  const navigate = useCallback((section: ActiveSection) => {
-    setActiveSection(section);
-    setSelectedRepoFilter(null);
-    setMobileMenuOpen(false);
-  }, []);
+  const navigate = useCallback(
+    (section: ActiveSection) => {
+      setActiveSection(section);
+      setSelectedRepoFilter(null);
+      setMobileMenuOpen(false);
+      if (section !== 'setup') refreshOnOpen();
+    },
+    [refreshOnOpen],
+  );
 
   const selectRepo = useCallback(
     (repoFullName: string) => {

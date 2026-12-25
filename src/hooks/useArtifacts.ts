@@ -18,6 +18,9 @@ import { fetchBatchArtifactsDirect } from '../lib/directGithubClient';
 
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
 const AGE_CHECK_MS = 60 * 1000;
+/** Switching lists back and forth must not use up the GitHub limit (60 per hour signed out). */
+const OPEN_REFRESH_MS = 10 * 1000;
+const OPEN_REFRESH_SIGNED_OUT_MS = 60 * 1000;
 const NO_LIMIT_INFO: RateLimitInfo = { remaining: null, limit: null, resetAt: null };
 
 async function fetchFromBackend(repos: TrackedRepo[]): Promise<BatchArtifactsResponse> {
@@ -101,6 +104,13 @@ export function useArtifacts({
   const visibleResults = useRef(results);
 
   const refresh = useCallback(() => setRefreshCount((count) => count + 1), []);
+
+  /** Called when the user opens a list with all repositories. */
+  const refreshOnOpen = useCallback(() => {
+    if (fullLoad.current) return;
+    const minAge = accountKey ? OPEN_REFRESH_MS : OPEN_REFRESH_SIGNED_OUT_MS;
+    if (Date.now() - lastAttempt.current > minAge) refresh();
+  }, [accountKey, refresh]);
 
   const forgetResults = useCallback(() => {
     requestId.current += 1;
@@ -229,6 +239,7 @@ export function useArtifacts({
     loading,
     error,
     refresh,
+    refreshOnOpen,
     refreshRepo,
     forgetResults,
   };
