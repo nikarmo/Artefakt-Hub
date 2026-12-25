@@ -1,17 +1,24 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ClipboardPaste, Copy, Download, Eye, EyeOff, Loader2, Share2, Upload } from 'lucide-react';
-import { MIN_PASSWORD_LENGTH, decryptBackup, isEncryptedBackup } from '../lib/backupCrypto';
+import {
+  MIN_LOGIN_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  decryptBackup,
+  isEncryptedBackup,
+} from '../lib/backupCrypto';
 
 interface BackupSectionProps {
+  /** GitHub account that can be added to the backup (Android). */
+  login: { name: string; expires: boolean } | null;
   /** Backup text received from another app. */
   incoming: { text: string } | null;
   onIncomingTaken: () => void;
   /** An empty password saves a readable file. */
-  onSave: (password: string) => Promise<void>;
+  onSave: (password: string, withLogin: boolean) => Promise<void>;
   /** Sends the backup as encrypted text. */
-  onSend: (password: string, target: 'share' | 'copy') => Promise<void>;
+  onSend: (password: string, withLogin: boolean, target: 'share' | 'copy') => Promise<void>;
   /** Content of the chosen file, already decrypted; null when it could not be read. */
-  onRestore: (content: string | null) => void;
+  onRestore: (content: string | null, wasEncrypted: boolean) => Promise<void>;
   readFile: (file: File) => Promise<string | null>;
 }
 
@@ -81,6 +88,7 @@ function PasswordField({
 }
 
 export function BackupSection({
+  login,
   incoming,
   onIncomingTaken,
   onSave,
@@ -100,7 +108,10 @@ export function BackupSection({
   /** Tried to send a readable backup. */
   const [needsPassword, setNeedsPassword] = useState(false);
   const section = useRef<HTMLElement>(null);
-  const tooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
+  const [loginChecked, setLoginChecked] = useState(false);
+  const withLogin = loginChecked && login !== null;
+  const minLength = withLogin ? MIN_LOGIN_PASSWORD_LENGTH : MIN_PASSWORD_LENGTH;
+  const tooShort = password.length > 0 && password.length < minLength;
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -122,7 +133,7 @@ export function BackupSection({
     setPasting(false);
     setPasted('');
     if (content && isEncryptedBackup(content)) setLocked(content);
-    else onRestore(content);
+    else void onRestore(content, false);
   };
 
   useEffect(() => {
@@ -133,12 +144,14 @@ export function BackupSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incoming]);
 
-  const send = (target: 'share' | 'copy') => {
-    if (!password) {
+  const send = (target: 'share' | 'copy' | 'file') => {
+    if (!password && (target !== 'file' || withLogin)) {
       setNeedsPassword(true);
       return;
     }
-    void run(() => onSend(password, target));
+    void run(() =>
+      target === 'file' ? onSave(password, withLogin) : onSend(password, withLogin, target),
+    );
   };
 
   const unlock = (event: FormEvent) => {
@@ -151,7 +164,7 @@ export function BackupSection({
         return;
       }
       closeLocked();
-      onRestore(content);
+      await onRestore(content, true);
     });
   };
 
@@ -163,7 +176,7 @@ export function BackupSection({
       <h2 className="text-base font-semibold">Kopia zapasowa</h2>
       <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
         Kopia zawiera listę repozytoriów (także nazwy prywatnych), powiązane aplikacje i ustawienia
-        pobierania. Nie ma w nim logowania do GitHub.
+        pobierania. Logowanie do GitHub jest w niej tylko wtedy, gdy zaznaczysz tę opcję.
       </p>
 
       {locked ? (
@@ -249,9 +262,9 @@ export function BackupSection({
               autoComplete="new-password"
               hint={
                 tooShort
-                  ? `Hasło musi mieć co najmniej ${MIN_PASSWORD_LENGTH} znaków.`
+                  ? `Hasło musi mieć co najmniej ${minLength} znaków.`
                   : needsPassword
-                    ? 'Tekst jest zawsze szyfrowany, więc najpierw wpisz hasło.'
+                    ? 'Ta kopia musi być zaszyfrowana, więc najpierw wpisz hasło.'
                     : password
                       ? 'Zapamiętaj je: bez hasła tej kopii nie da się odczytać.'
                       : 'Wymagane przy tekście. Plik bez hasła może odczytać każdy, kto go ma.'
@@ -259,6 +272,32 @@ export function BackupSection({
               hintIsError={tooShort || needsPassword}
             />
           </div>
+          {login && (
+            <label className="mt-3 flex min-h-[44px] cursor-pointer items-start gap-3">
+              <input
+                type="checkbox"
+                checked={loginChecked}
+                onChange={(event) => {
+                  setLoginChecked(event.target.checked);
+                  setNeedsPassword(false);
+                }}
+                className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-300 text-blue-600 dark:border-zinc-700 dark:bg-black"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">
+                  Dołącz logowanie do GitHub (@{login.name})
+                </span>
+                {withLogin && (
+                  <span className="mt-0.5 block text-xs text-amber-700 dark:text-amber-400">
+                    Kto ma tę kopię i zna hasło, uzyska dostęp do Twoich repozytoriów. Dostęp
+                    cofniesz na GitHubie: Settings, Applications.
+                    {login.expires &&
+                      ' To logowanie GitHub co kilka godzin wymienia na nowe, więc starsza kopia może już nie zalogować.'}
+                  </span>
+                )}
+              </span>
+            </label>
+          )}
           <div className="mt-4 flex flex-wrap gap-2">
             <button
               type="button"
@@ -282,7 +321,7 @@ export function BackupSection({
               type="button"
               className={buttonClass}
               disabled={busy || tooShort}
-              onClick={() => void run(() => onSave(password))}
+              onClick={() => send('file')}
             >
               <Download className="h-4 w-4" />
               Zapisz plik

@@ -346,3 +346,10 @@ it('sends the backup as text that survives e-mails and notes', async () => {
   expect(isCutBackup(message)).toBe(false);
   expect(isCutBackup('https://github.com/a/b')).toBe(false);
 });
+
+it('adds the sign-in to a backup only when asked', () => {
+  const data = { repos: [repo('a/b')], settings: {}, installs: [] };
+  expect(createBackup(data)).not.toContain('session');
+  expect(parseBackup(createBackup(data))?.session).toBeNull();
+  expect(parseBackup(createBackup(data, '{"accessToken":"x"}'))?.session).toContain('accessToken');
+});

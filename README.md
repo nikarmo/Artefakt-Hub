@@ -17,7 +17,8 @@ W aplikacji Android:
 
 **Ustawienia → Kopia zapasowa** zapisuje listę repozytoriów do pliku albo wysyła ją jako zaszyfrowany
 tekst, na przykład do maila lub notatek. Tekst wczytasz przez wklejenie albo **Udostępnij →
-ArtefaktHub**. Zrób ją przed odinstalowaniem
+ArtefaktHub**. Logowanie do GitHub trafia do kopii tylko po zaznaczeniu tej opcji i zawsze jest
+szyfrowane. Zrób ją przed odinstalowaniem
 aplikacji, na przykład przy zmianie klucza podpisu. Plik można zaszyfrować hasłem (AES-256); bez
 tego hasła nie da się go odczytać.
 
