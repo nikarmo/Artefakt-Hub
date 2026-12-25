@@ -1,10 +1,16 @@
-import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 export interface AppVersion {
   packageName: string;
   versionName: string;
   versionCode: number;
   lastUpdateTime: number;
+}
+
+export interface InstalledApp {
+  packageName: string;
+  label: string;
+  versionName: string;
 }
 
 /** Newest artifact and release asset ids already shown to the user. */
@@ -22,7 +28,14 @@ interface ArtefaktNativePlugin {
     path: string;
     token?: string;
     accept?: string;
-  }): Promise<{ size: number }>;
+    /** Hex digest; a file that does not match is deleted and the call fails. */
+    sha256?: string;
+  }): Promise<{ size: number; verified: boolean }>;
+  getDeviceAbis(): Promise<{ abis: string[] }>;
+  /** Apps with a launcher icon. */
+  listApps(): Promise<{ apps: InstalledApp[] }>;
+  /** Text shared from another app; returned once. */
+  takeSharedText(): Promise<{ text: string | null }>;
   cancelDownload(options: { id: string }): Promise<void>;
   listZip(options: { path: string }): Promise<{
     entries: Array<{ path: string; size: number; compressedSize: number }>;
@@ -47,6 +60,18 @@ interface ArtefaktNativePlugin {
     event: 'downloadProgress',
     listener: (event: { id: string; received: number; total: number }) => void,
   ): Promise<PluginListenerHandle>;
+  addListener(event: 'textShared', listener: () => void): Promise<PluginListenerHandle>;
 }
 
 export const ArtefaktNative = registerPlugin<ArtefaktNativePlugin>('ArtefaktNative');
+
+let deviceAbis: Promise<string[]> | null = null;
+
+/** Processor types of this phone, best first; empty outside of the Android app. */
+export function loadDeviceAbis(): Promise<string[]> {
+  if (!Capacitor.isNativePlatform()) return Promise.resolve([]);
+  deviceAbis ??= ArtefaktNative.getDeviceAbis()
+    .then((result) => result.abis)
+    .catch(() => []);
+  return deviceAbis;
+}

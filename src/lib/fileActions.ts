@@ -17,7 +17,8 @@ import {
   type UnzipFolderSettings,
 } from './folderUnzip';
 import { ensureFreshSession, getDeviceAccessToken } from './githubDeviceAuth';
-import { ArtefaktNative } from './nativeBridge';
+import { installableApks } from './apkMatch';
+import { ArtefaktNative, loadDeviceAbis } from './nativeBridge';
 
 export interface FileRequest {
   /** Extract this one file from the archive. */
@@ -55,6 +56,8 @@ export function describeFileError(err: unknown): string {
   switch (code) {
     case 'CANCELLED':
       return 'Anulowano pobieranie.';
+    case 'CHECKSUM':
+      return 'Pobrany plik różni się od tego na GitHubie (błędna suma kontrolna), więc został usunięty. Spróbuj ponownie.';
     case 'BUSY':
       return 'Ten plik jest już pobierany.';
     case 'HTTP_401':
@@ -74,6 +77,8 @@ export function describeFileError(err: unknown): string {
 interface NativeFile {
   path: string;
   filename: string;
+  /** The checksum published by GitHub matched. */
+  verified: boolean;
 }
 
 const cacheDirFor = (artifact: ArtifactItem) => `downloads/${artifact.uid.replace(':', '-')}`;
@@ -87,7 +92,7 @@ async function nativeDownload(
   const token = getDeviceAccessToken() ?? undefined;
   const repoPath = `${GITHUB_API_BASE}/repos/${artifact.owner}/${artifact.repo}`;
   const filename = sanitizeExtractedFilename(artifact.name);
-  let file: NativeFile;
+  let file: Omit<NativeFile, 'verified'>;
   let source: { url: string; token?: string; accept?: string };
 
   if (artifact.source === 'release') {
@@ -123,8 +128,14 @@ async function nativeDownload(
     : null;
   try {
     signal?.throwIfAborted();
-    await ArtefaktNative.download({ id: artifact.uid, path: file.path, ...source });
-    return file;
+    const sha256 = artifact.digest?.match(/^sha256:([0-9a-f]{64})$/i)?.[1];
+    const { verified } = await ArtefaktNative.download({
+      id: artifact.uid,
+      path: file.path,
+      sha256,
+      ...source,
+    });
+    return { ...file, verified };
   } finally {
     signal?.removeEventListener('abort', cancel);
     await listener?.remove();
@@ -147,13 +158,22 @@ async function nativeInspect(
         isInstaller: isInstallerFile(item.path),
       })),
   );
+  let autoPick = pickAutoUnzipEntry(entries);
+  if (!autoPick) {
+    // Several APKs: take the one built for this phone, if there is exactly one.
+    const apks = installableApks(
+      entries.map((entry) => ({ name: entry.fileName, entry })),
+      await loadDeviceAbis(),
+    );
+    if (apks.length === 1) autoPick = apks[0].entry;
+  }
   return {
     artifactId: artifact.id,
     repoFullName: artifact.repoFullName,
     zipFilename: zip.filename,
     totalFiles: entries.length,
     truncated: listed.truncated,
-    autoPickFile: pickAutoUnzipEntry(entries)?.path ?? null,
+    autoPickFile: autoPick?.path ?? null,
     entries,
   };
 }
@@ -177,7 +197,7 @@ async function nativePrepare(
   const filename = sanitizeExtractedFilename(entry);
   const target = `${cacheDirFor(artifact)}/files/${filename}`;
   await ArtefaktNative.extractZipEntry({ path: file.path, entry, target });
-  return { path: target, filename };
+  return { path: target, filename, verified: file.verified };
 }
 
 async function copyToDocuments(file: NativeFile, settings: UnzipFolderSettings): Promise<string> {
@@ -226,7 +246,8 @@ async function nativeSave(
   } catch {
     if (!install) throw new FileActionError('Nie udało się zapisać pliku w pamięci telefonu.');
   }
-  if (!install) return `Zapisano: ${saved}`;
+  const checked = file.verified ? ' (suma kontrolna zgodna)' : '';
+  if (!install) return `Zapisano: ${saved}${checked}`;
 
   const result = await ArtefaktNative.installApk({ path: file.path }).catch(() => null);
   if (!result) {
@@ -239,7 +260,7 @@ async function nativeSave(
   }
   const apk = await ArtefaktNative.getApkInfo({ path: file.path }).catch(() => null);
   if (apk) saveInstallRecords(addInstallRecord(loadInstallRecords(), artifact, apk));
-  return `Uruchomiono instalator: ${file.filename}`;
+  return `Uruchomiono instalator: ${file.filename}${checked}`;
 }
 
 // --- Web ---

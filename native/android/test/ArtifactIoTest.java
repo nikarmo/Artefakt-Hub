@@ -84,6 +84,14 @@ public final class ArtifactIoTest {
             check(storageAuth.get() == null, "storage does not receive the token");
             check(last.get() == zipBytes.length, "progress reaches the total");
 
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(zipBytes);
+            ArtifactIo.verifySha256(target, String.format("%064X", new java.math.BigInteger(1, hash)));
+            check(target.isFile(), "a matching file stays");
+            File damaged = new File(dir, "damaged");
+            Files.write(damaged.toPath(), new byte[] { 1, 2, 3 });
+            fails(() -> ArtifactIo.verifySha256(damaged, "00"), "checksum");
+            check(!damaged.exists(), "a file with a wrong checksum is deleted");
+
             fails(() -> ArtifactIo.download(base + "/gone", null, null, new File(dir, "g"), policy, null, null), "HTTP 410");
             fails(() -> ArtifactIo.download(base + "/blocked", null, null, new File(dir, "b"), policy, null, null), "not allowed");
             File cancelled = new File(dir, "c");

@@ -7,11 +7,14 @@ import {
   FolderArchive,
   FolderGit2,
   Loader2,
+  Link2,
   Lock,
+  Pin,
   Plus,
   Trash2,
 } from 'lucide-react';
-import type { ArtifactItem, RepoArtifactsResult, TrackedRepo } from '../types/github';
+import type { ArtifactItem, RepoArtifactsResult, RepoTrack, TrackedRepo } from '../types/github';
+import { matchApks } from '../lib/apkMatch';
 import {
   formatBytes,
   formatRelativeTime,
@@ -31,6 +34,13 @@ interface AppsGroupedViewProps {
   onInspectContents: (artifact: ArtifactItem) => void;
   onDownloadArtifact: (artifact: ArtifactItem) => Promise<void>;
   onRemoveRepo: (repoFullName: string) => void;
+  onUpdateRepo: (repoFullName: string, changes: Partial<TrackedRepo>) => void;
+  /** Processor types of this phone; empty on the web. */
+  deviceAbis: string[];
+  /** Android only: opens the choice of an installed app. */
+  onLinkApp?: (repo: TrackedRepo) => void;
+  /** Installed versions by package name. */
+  getInstalledVersion: (packageName: string) => string | undefined;
   onOpenAddModal: () => void;
 }
 
@@ -45,6 +55,10 @@ export function AppsGroupedView({
   onInspectContents,
   onDownloadArtifact,
   onRemoveRepo,
+  onUpdateRepo,
+  deviceAbis,
+  onLinkApp,
+  getInstalledVersion,
   onOpenAddModal,
 }: AppsGroupedViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -93,10 +107,14 @@ export function AppsGroupedView({
           .filter((a) => getExpiryInfo(a.expiresAt, a.expired).status !== 'expired')
           .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
+        const fits = matchApks(
+          readyArtifacts.map((item) => item.name),
+          deviceAbis,
+        );
         const latestByName: ArtifactItem[] = [];
         const seenNames = new Set<string>();
         for (const item of readyArtifacts) {
-          if (!seenNames.has(item.name)) {
+          if (!seenNames.has(item.name) && fits.get(item.name) !== 'incompatible') {
             seenNames.add(item.name);
             latestByName.push(item);
           }
@@ -175,6 +193,48 @@ export function AppsGroupedView({
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2.5 sm:px-5 dark:border-zinc-800/90">
+              <select
+                value={repo.track ?? 'all'}
+                onChange={(event) =>
+                  onUpdateRepo(repo.fullName, { track: event.target.value as RepoTrack })
+                }
+                aria-label={`Co śledzić w ${repo.fullName}`}
+                className="h-10 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium dark:border-zinc-800 dark:bg-black"
+              >
+                <option value="all">Actions i wydania</option>
+                <option value="releases">Tylko wydania</option>
+                <option value="actions">Tylko Actions</option>
+              </select>
+              <button
+                type="button"
+                aria-pressed={Boolean(repo.pinned)}
+                onClick={() => onUpdateRepo(repo.fullName, { pinned: !repo.pinned })}
+                className={`inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs font-medium hover:bg-slate-50 dark:border-zinc-800 dark:bg-black dark:hover:bg-zinc-900 ${
+                  repo.pinned ? 'text-blue-600 dark:text-blue-400' : ''
+                }`}
+              >
+                <Pin className={`h-3.5 w-3.5 ${repo.pinned ? 'fill-current' : ''}`} />
+                {repo.pinned ? 'Przypięte' : 'Przypnij'}
+              </button>
+              {onLinkApp && (
+                <button
+                  type="button"
+                  onClick={() => onLinkApp(repo)}
+                  className="inline-flex h-10 max-w-full items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs font-medium hover:bg-slate-50 dark:border-zinc-800 dark:bg-black dark:hover:bg-zinc-900"
+                >
+                  <Link2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {repo.installedApp
+                      ? `${repo.installedApp.label}: ${
+                          getInstalledVersion(repo.installedApp.packageName) ?? 'brak na telefonie'
+                        }`
+                      : 'Powiąż z aplikacją'}
+                  </span>
+                </button>
+              )}
+            </div>
+
             {/* Latest Ready Artifacts Rows */}
             {result?.error && artifacts.length === 0 ? (
               <div className="flex items-center gap-2.5 px-5 py-4 text-xs text-amber-700 dark:text-amber-400">
@@ -190,7 +250,9 @@ export function AppsGroupedView({
               </div>
             ) : latestByName.length === 0 ? (
               <div className="px-5 py-4 text-xs text-slate-500 dark:text-zinc-400">
-                Brak aktywnych artefaktów i plików z wydań w tym repozytorium.
+                {readyArtifacts.length > 0
+                  ? 'Żaden plik nie pasuje do procesora tego telefonu.'
+                  : 'Brak aktywnych artefaktów i plików z wydań w tym repozytorium.'}
               </div>
             ) : (
               <ul className="divide-y divide-slate-200 dark:divide-zinc-800/90">
@@ -211,6 +273,14 @@ export function AppsGroupedView({
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500 dark:text-zinc-400">
                           <span>{getPlatformLabel(artifact.platform)}</span>
+                          {artifact.source === 'release' && fits.get(artifact.name) === 'best' && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                                Pasuje do tego telefonu
+                              </span>
+                            </>
+                          )}
                           {artifact.releaseTag && (
                             <>
                               <span aria-hidden="true">·</span>

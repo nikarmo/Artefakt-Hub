@@ -29,6 +29,18 @@ if (!manifest.includes('android:allowBackup="false"')) {
   throw new Error('Nie udało się wyłączyć allowBackup w AndroidManifest.xml');
 }
 
+const shareFilter = `
+
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>`;
+if (!manifest.includes('android.intent.action.SEND"')) {
+  // The first filter belongs to MainActivity.
+  manifest = manifest.replace('</intent-filter>', `</intent-filter>${shareFilter}`);
+}
+
 const service = `
         <service
             android:name=".NewBuildJobService"

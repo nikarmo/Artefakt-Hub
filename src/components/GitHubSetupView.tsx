@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -44,6 +44,8 @@ interface GitHubSetupViewProps {
   sampleRepo?: string;
   unzipSettings: UnzipFolderSettings;
   directoryName: string | null;
+  /** Backup of the repository list. */
+  backup: ReactNode;
   notificationsEnabled: boolean;
   onToggleNotifications: () => Promise<void>;
   onUpdateUnzipSettings: (next: UnzipFolderSettings) => void;
@@ -62,6 +64,7 @@ export function GitHubSetupView({
   sampleRepo,
   unzipSettings,
   directoryName,
+  backup,
   notificationsEnabled,
   onToggleNotifications,
   onUpdateUnzipSettings,
@@ -516,6 +519,8 @@ export function GitHubSetupView({
           </label>
         </section>
       )}
+
+      {backup}
 
       {/* Version and installation */}
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-950">
