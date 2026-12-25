@@ -21,6 +21,8 @@ interface AddRepoModalProps {
   open: boolean;
   /** Choice preselected whenever the window opens. */
   defaultTrack: RepoTrack;
+  /** Address received from another app. */
+  initialInput: string;
   onClose: () => void;
   trackedRepos: TrackedRepo[];
   onAddRepos: (repos: TrackedRepo[]) => void;
@@ -34,6 +36,7 @@ type ModalTab = 'single' | 'import';
 export function AddRepoModal({
   open,
   defaultTrack,
+  initialInput,
   onClose,
   trackedRepos,
   onAddRepos,
@@ -57,6 +60,12 @@ export function AddRepoModal({
   useEffect(() => {
     if (open) setTrack(defaultTrack);
   }, [open, defaultTrack]);
+  useEffect(() => {
+    if (!open || !initialInput) return;
+    setTab('single');
+    setSingleInput(initialInput);
+    setSingleError(null);
+  }, [open, initialInput]);
 
   // Adding again with another choice extends what is tracked, so only full overlap is blocked.
   const trackedSet = new Set(

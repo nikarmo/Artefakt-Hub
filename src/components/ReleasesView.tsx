@@ -1,5 +1,15 @@
 import { useState } from 'react';
-import { ArrowUpRight, Copy, Download, Loader2, Plus, Share2, Tag } from 'lucide-react';
+import { ReleaseNotes } from './ReleaseNotes';
+import {
+  ArrowUpRight,
+  ChevronDown,
+  Copy,
+  Download,
+  Loader2,
+  Plus,
+  Share2,
+  Tag,
+} from 'lucide-react';
 import type { ArtifactItem } from '../types/github';
 import type { ReleaseGroup } from '../lib/releases';
 import {
@@ -13,6 +23,7 @@ const FILES_SHOWN = 5;
 
 interface ReleasesViewProps {
   releases: ReleaseGroup[];
+  getNotes: (release: ReleaseGroup) => string | undefined;
   loading: boolean;
   /** Tracked for releases, but none of them has files. */
   emptyRepos: string[];
@@ -35,6 +46,7 @@ const iconButtonClass =
 
 export function ReleasesView({
   releases,
+  getNotes,
   loading,
   emptyRepos,
   hasReleaseRepos,
@@ -49,6 +61,13 @@ export function ReleasesView({
   onMessage,
 }: ReleasesViewProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [openNotes, setOpenNotes] = useState<Set<string>>(new Set());
+  const toggle = (setter: typeof setExpanded, key: string) =>
+    setter((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
 
   const copyLink = async (file: ArtifactItem) => {
     try {
@@ -109,6 +128,8 @@ export function ReleasesView({
   return (
     <div className="space-y-4">
       {releases.map((release) => {
+        const notes = getNotes(release);
+        const notesOpen = openNotes.has(release.key);
         const isExpanded = expanded.has(release.key);
         const files = isExpanded ? release.files : release.files.slice(0, FILES_SHOWN);
         return (
@@ -137,22 +158,54 @@ export function ReleasesView({
                   <span>{formatRelativeTime(release.createdAt)}</span>
                 </div>
               </div>
-              {isSafeHttpsUrl(release.url) && (
-                <a
-                  href={release.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+              {notes ? (
+                <button
+                  type="button"
+                  aria-expanded={notesOpen}
+                  onClick={() => toggle(setOpenNotes, release.key)}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400"
                 >
-                  Opis zmian
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </a>
+                  Co nowego
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${notesOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              ) : (
+                isSafeHttpsUrl(release.url) && (
+                  <a
+                    href={release.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    Opis zmian
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
+                )
               )}
             </div>
+
+            {notes && notesOpen && (
+              <div className="border-b border-slate-200 px-4 py-4 sm:px-5 dark:border-zinc-800/90">
+                <ReleaseNotes source={notes} />
+                {isSafeHttpsUrl(release.url) && (
+                  <a
+                    href={release.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-3 inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    Zobacz na GitHubie
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
+                )}
+              </div>
+            )}
 
             <ul className="divide-y divide-slate-200 dark:divide-zinc-800/90">
               {files.map((file) => {
                 const busy = busyIds.has(file.uid);
+                const fit = release.fits.get(file.name);
                 return (
                   <li
                     key={file.uid}
@@ -165,6 +218,18 @@ export function ReleasesView({
                       <div className="mt-0.5 text-xs text-slate-500 tabular-nums dark:text-zinc-400">
                         {file.platform !== 'other' && `${getPlatformLabel(file.platform)} · `}
                         {formatBytes(file.sizeInBytes)}
+                        {fit === 'best' && (
+                          <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                            {' '}
+                            · Pasuje do tego telefonu
+                          </span>
+                        )}
+                        {fit === 'incompatible' && (
+                          <span className="font-medium text-amber-700 dark:text-amber-400">
+                            {' '}
+                            · Inny procesor
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -211,13 +276,7 @@ export function ReleasesView({
               <button
                 type="button"
                 aria-expanded={isExpanded}
-                onClick={() =>
-                  setExpanded((prev) => {
-                    const next = new Set(prev);
-                    if (!next.delete(release.key)) next.add(release.key);
-                    return next;
-                  })
-                }
+                onClick={() => toggle(setExpanded, release.key)}
                 className="min-h-[44px] w-full border-t border-slate-200 px-4 text-xs font-medium text-blue-600 hover:bg-slate-50 dark:border-zinc-800/90 dark:text-blue-400 dark:hover:bg-zinc-900"
               >
                 {isExpanded ? 'Pokaż mniej' : `Pokaż wszystkie pliki (${release.files.length})`}

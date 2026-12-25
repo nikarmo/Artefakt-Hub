@@ -1,5 +1,6 @@
 import type { ArtifactItem, RepoArtifactsResult, RepoTrack, TrackedRepo } from '../types/github';
 import { isInstallerFile } from '../shared/zipRules';
+import { matchApks, type ApkFit } from './apkMatch';
 import type { ArtifactFilters } from './artifactFilters';
 
 export interface ReleaseGroup {
@@ -11,6 +12,8 @@ export interface ReleaseGroup {
   /** Upload time of the newest file. */
   createdAt: string;
   files: ArtifactItem[];
+  /** Which APKs suit this phone, by file name. */
+  fits: Map<string, ApkFit>;
 }
 
 /** Repositories saved before 1.6 have no "track" and show everything. */
@@ -53,15 +56,21 @@ export function applyTracks(
   });
 }
 
+/** Pinned repositories first; otherwise the order stays as it was. */
+export function sortPinned(repos: TrackedRepo[]): TrackedRepo[] {
+  return [...repos].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+}
+
 const time = (iso: string) => Date.parse(iso) || 0;
 
 /** Checksums, signatures and updater metadata go last; APKs go first on Android. */
-function fileRank(file: ArtifactItem, preferAndroid: boolean): number {
+function fileRank(file: ArtifactItem, preferAndroid: boolean, fit?: ApkFit): number {
   if (
     /\.(sha\d*|sha\d+sum|md5|sig|asc|minisig|pem|blockmap|ya?ml|json|txt|sbom)$/i.test(file.name)
   ) {
     return 3;
   }
+  if (fit) return fit === 'best' ? -1 : 0.5;
   if (preferAndroid && /\.apk$/i.test(file.name)) return 0;
   return isInstallerFile(file.name) ? 1 : 2;
 }
@@ -72,6 +81,7 @@ export function groupReleases(
   filters: Pick<ArtifactFilters, 'searchQuery' | 'platformFilter' | 'statusFilter'>,
   repoFullName: string | null,
   preferAndroid: boolean,
+  deviceAbis: string[] = [],
 ): ReleaseGroup[] {
   const groups = new Map<string, ReleaseGroup>();
   for (const item of items) {
@@ -92,6 +102,7 @@ export function groupReleases(
         url: item.githubRunUrl,
         createdAt: item.createdAt,
         files: [item],
+        fits: new Map(),
       });
     }
   }
@@ -111,6 +122,10 @@ export function groupReleases(
   return list.flatMap((group) => {
     const groupMatches =
       !query || `${group.repoFullName} ${group.tag}`.toLowerCase().includes(query);
+    const fits = matchApks(
+      group.files.map((file) => file.name),
+      deviceAbis,
+    );
     const files = group.files
       .filter(
         (file) =>
@@ -119,9 +134,9 @@ export function groupReleases(
       )
       .sort(
         (a, b) =>
-          fileRank(a, preferAndroid) - fileRank(b, preferAndroid) ||
-          a.name.localeCompare(b.name, 'pl'),
+          fileRank(a, preferAndroid, fits.get(a.name)) -
+            fileRank(b, preferAndroid, fits.get(b.name)) || a.name.localeCompare(b.name, 'pl'),
       );
-    return files.length > 0 ? [{ ...group, files }] : [];
+    return files.length > 0 ? [{ ...group, files, fits }] : [];
   });
 }

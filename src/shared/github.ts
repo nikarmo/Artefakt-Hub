@@ -14,6 +14,7 @@ export const PAGE_SIZE = 100;
 export const MAX_ARTIFACT_PAGES = 3;
 export const MAX_REPO_PAGES = 5;
 export const RELEASES_PER_REPO = 10;
+const MAX_NOTES_LENGTH = 8000;
 /** The backend refuses more repositories per request; clients split longer lists. */
 export const MAX_REPOS_PER_BATCH = 25;
 
@@ -179,6 +180,7 @@ interface RawArtifact {
   created_at: string;
   updated_at: string;
   expires_at: string;
+  digest?: string | null;
   workflow_run?: { id?: number; head_branch?: string; head_sha?: string } | null;
 }
 
@@ -188,6 +190,7 @@ interface RawRelease {
   draft?: boolean;
   prerelease?: boolean;
   target_commitish?: string;
+  body?: string | null;
   assets?: Array<{
     id: number;
     name: string;
@@ -196,6 +199,7 @@ interface RawRelease {
     created_at: string;
     updated_at: string;
     browser_download_url: string;
+    digest?: string | null;
   }>;
 }
 
@@ -223,6 +227,7 @@ export function mapArtifact(raw: RawArtifact, owner: string, repo: string): Arti
     headSha: raw.workflow_run?.head_sha ?? null,
     githubRunUrl: runId ? `${actionsUrl}/runs/${runId}#artifacts` : actionsUrl,
     directDownloadPath: `/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/artifacts/${raw.id}/download`,
+    digest: raw.digest ?? null,
     ...inferArtifactPlatform(raw.name),
   };
 }
@@ -252,6 +257,7 @@ export function mapReleaseAssets(raw: RawRelease, owner: string, repo: string): 
       headSha: null,
       githubRunUrl: raw.html_url,
       directDownloadPath: `/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/release-assets/${asset.id}/download`,
+      digest: asset.digest ?? null,
       ...inferArtifactPlatform(asset.name),
     }));
 }
@@ -335,10 +341,19 @@ export async function fetchRepoFiles(
     rateLimit = parseRateLimit(next.headers);
   }
 
-  const releaseItems =
+  const releaseList =
     releases && isOk(releases.status) && Array.isArray(releases.data)
-      ? (releases.data as RawRelease[]).flatMap((item) => mapReleaseAssets(item, owner, repo))
+      ? (releases.data as RawRelease[])
       : [];
+  const releaseItems = releaseList.flatMap((item) => mapReleaseAssets(item, owner, repo));
+  const releaseNotes = Object.fromEntries(
+    releaseList.flatMap(({ tag_name, body, draft }) => {
+      const text = body?.trim();
+      if (!text || draft) return [];
+      const isLong = text.length > MAX_NOTES_LENGTH;
+      return [[tag_name, isLong ? `${text.slice(0, MAX_NOTES_LENGTH)}…` : text]];
+    }),
+  );
   const unique = new Map(raw.map((item) => [item.id, item]));
 
   return {
@@ -350,6 +365,7 @@ export async function fetchRepoFiles(
       ],
       totalCount,
       hiddenCount: Math.max(0, totalCount - unique.size),
+      releaseNotes,
     },
     rateLimit,
   };

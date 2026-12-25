@@ -2,12 +2,15 @@ package app.artefakthub.android;
 
 import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -57,6 +60,12 @@ final class ArtifactIo {
         HttpStatusException(int status) {
             super("HTTP " + status);
             this.status = status;
+        }
+    }
+
+    static final class ChecksumException extends IOException {
+        ChecksumException() {
+            super("checksum mismatch");
         }
     }
 
@@ -124,6 +133,31 @@ final class ArtifactIo {
         } finally {
             connection.disconnect();
             deleteQuietly(partial);
+        }
+    }
+
+    /** Deletes the file and fails when its SHA-256 differs from the published one. */
+    static void verifySha256(File file, String expectedHex) throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IOException(e);
+        }
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buffer = new byte[BUFFER_SIZE];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                digest.update(buffer, 0, read);
+            }
+        }
+        StringBuilder actual = new StringBuilder();
+        for (byte value : digest.digest()) {
+            actual.append(Character.forDigit((value >> 4) & 0xf, 16)).append(Character.forDigit(value & 0xf, 16));
+        }
+        if (!actual.toString().equalsIgnoreCase(expectedHex)) {
+            deleteQuietly(file);
+            throw new ChecksumException();
         }
     }
 

@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -22,8 +23,10 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -40,14 +43,50 @@ public class ArtefaktNativePlugin extends Plugin {
 
     private final ExecutorService executor = Executors.newFixedThreadPool(3);
     private final Map<String, AtomicBoolean> downloads = new ConcurrentHashMap<>();
+    private String sharedText;
 
     @Override
     public void load() {
+        rememberSharedText(getActivity().getIntent());
         executor.execute(() -> {
             ArtifactIo.prune(new File(getContext().getCacheDir(), "downloads"), CACHE_MAX_AGE_MS);
             // Folder used by versions before 1.5.
             ArtifactIo.prune(new File(getContext().getCacheDir(), "apk-install"), 0);
         });
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        if (rememberSharedText(intent)) {
+            notifyListeners("textShared", new JSObject());
+        }
+    }
+
+    private synchronized boolean rememberSharedText(Intent intent) {
+        // Reopening from the recent apps list repeats the old intent.
+        if (
+            intent == null ||
+            !Intent.ACTION_SEND.equals(intent.getAction()) ||
+            (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        ) {
+            return false;
+        }
+        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        intent.removeExtra(Intent.EXTRA_TEXT);
+        if (text == null) {
+            return false;
+        }
+        sharedText = text.toString();
+        return true;
+    }
+
+    @PluginMethod
+    public synchronized void takeSharedText(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("text", sharedText == null ? JSObject.NULL : sharedText);
+        sharedText = null;
+        call.resolve(result);
     }
 
     @Override
@@ -130,11 +169,18 @@ public class ArtefaktNativePlugin extends Plugin {
                         }
                     );
                 }
+                String sha256 = call.getString("sha256");
+                if (sha256 != null) {
+                    ArtifactIo.verifySha256(target, sha256);
+                }
                 JSObject result = new JSObject();
+                result.put("verified", sha256 != null);
                 result.put("size", target.length());
                 call.resolve(result);
             } catch (ArtifactIo.CancelledException e) {
                 call.reject("Anulowano pobieranie.", "CANCELLED");
+            } catch (ArtifactIo.ChecksumException e) {
+                call.reject("Błędna suma kontrolna.", "CHECKSUM");
             } catch (ArtifactIo.HttpStatusException e) {
                 call.reject("HTTP " + e.status, "HTTP_" + e.status);
             } catch (Exception e) {
@@ -276,6 +322,43 @@ public class ArtefaktNativePlugin extends Plugin {
             result.put("installed", false);
         }
         call.resolve(result);
+    }
+
+    @PluginMethod
+    public void getDeviceAbis(PluginCall call) {
+        JSArray abis = new JSArray();
+        for (String abi : Build.SUPPORTED_ABIS) {
+            abis.put(abi);
+        }
+        JSObject result = new JSObject();
+        result.put("abis", abis);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void listApps(PluginCall call) {
+        executor.execute(() -> {
+            PackageManager packages = getContext().getPackageManager();
+            Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            Set<String> seen = new HashSet<>();
+            JSArray apps = new JSArray();
+            for (ResolveInfo info : packages.queryIntentActivities(launcher, 0)) {
+                String packageName = info.activityInfo.packageName;
+                if (!seen.add(packageName)) {
+                    continue;
+                }
+                try {
+                    JSObject app = describe(packages.getPackageInfo(packageName, 0));
+                    app.put("label", info.activityInfo.applicationInfo.loadLabel(packages).toString());
+                    apps.put(app);
+                } catch (PackageManager.NameNotFoundException e) {
+                    // Uninstalled in the meantime.
+                }
+            }
+            JSObject result = new JSObject();
+            result.put("apps", apps);
+            call.resolve(result);
+        });
     }
 
     private static JSObject describe(PackageInfo info) {

@@ -9,7 +9,23 @@ import {
   filterArtifacts,
   type ArtifactFilters,
 } from './lib/artifactFilters';
-import { addTrackedRepos, applyTracks, groupReleases, tracksSource } from './lib/releases';
+import {
+  addTrackedRepos,
+  applyTracks,
+  groupReleases,
+  sortPinned,
+  tracksSource,
+  type ReleaseGroup,
+} from './lib/releases';
+import { loadInstallRecords, saveInstallRecords } from './lib/appUpdates';
+import {
+  createBackup,
+  readBackupFile,
+  restoreRepos,
+  saveBackupFile,
+  shareBackupFile,
+} from './lib/backup';
+import type { SharedRepo } from './lib/sharedLink';
 import { canShareFiles } from './lib/fileActions';
 import { loadTheme, loadTrackedRepos, saveTheme, saveTrackedRepos } from './lib/storage';
 import {
@@ -22,7 +38,7 @@ import {
   type UnzipFolderSettings,
 } from './lib/folderUnzip';
 import { isNativeCapacitorApp } from './lib/apiBase';
-import { ArtefaktNative } from './lib/nativeBridge';
+import { ArtefaktNative, loadDeviceAbis } from './lib/nativeBridge';
 import { useAndroidCompanion } from './hooks/useAndroidCompanion';
 import { useAppUpdates } from './hooks/useAppUpdates';
 import { useArtifacts } from './hooks/useArtifacts';
@@ -30,15 +46,18 @@ import { useBuildNotifications } from './hooks/useBuildNotifications';
 import { useDownloads } from './hooks/useDownloads';
 import { useGitHubSession } from './hooks/useGitHubSession';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { useSharedRepo } from './hooks/useSharedRepo';
 import { AddRepoModal } from './components/AddRepoModal';
 import { AndroidCompanionHint } from './components/AndroidCompanionHint';
 import { AppsGroupedView } from './components/AppsGroupedView';
 import { ArtifactContentsModal } from './components/ArtifactContentsModal';
 import { ArtifactsToolbar } from './components/ArtifactsToolbar';
 import { ArtifactTable } from './components/ArtifactTable';
+import { BackupSection } from './components/BackupSection';
 import { DownloadTray } from './components/DownloadTray';
 import { GitHubSetupView } from './components/GitHubSetupView';
 import { BottomTabBar, LandscapeRail, type ActiveSection } from './components/MobileNavigation';
+import { LinkAppModal } from './components/LinkAppModal';
 import { OfflineBanner } from './components/OfflineBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ReleasesView } from './components/ReleasesView';
@@ -53,6 +72,11 @@ const SECTION_TITLES: Record<ActiveSection, { short: string | null; heading: str
   setup: { short: 'Ustawienia', heading: 'Ustawienia' },
 };
 
+interface Toast {
+  message: string;
+  onUndo?: () => void;
+}
+
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadTheme());
   const [activeSection, setActiveSection] = useState<ActiveSection>('artifacts');
@@ -62,12 +86,24 @@ export default function App() {
   const [inspectingArtifact, setInspectingArtifact] = useState<ArtifactItem | null>(null);
   const [filters, setFilters] = useState<ArtifactFilters>(DEFAULT_FILTERS);
   const [releaseFilters, setReleaseFilters] = useState<ArtifactFilters>(DEFAULT_RELEASE_FILTERS);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [sharedRepo, setSharedRepo] = useState<SharedRepo | null>(null);
+  const [linkingRepo, setLinkingRepo] = useState<TrackedRepo | null>(null);
+  const [deviceAbis, setDeviceAbis] = useState<string[]>([]);
   const [unzipSettings, setUnzipSettings] = useState<UnzipFolderSettings>(loadUnzipSettings);
   const [directoryHandle, setDirectoryHandle] = useState<DirHandleWithPerms | null>(null);
   const [trackedRepos, setTrackedRepos] = useState<TrackedRepo[]>(loadTrackedRepos);
 
-  const showToast = useCallback((message: string) => setToastMessage(message), []);
+  // Pins and linked apps do not change what has to be fetched from GitHub.
+  const fetchKey = trackedRepos
+    .map((repo) => `${repo.fullName}:${repo.track ?? 'all'}`)
+    .sort()
+    .join(',');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const reposToFetch = useMemo(() => trackedRepos, [fetchKey]);
+  const orderedRepos = useMemo(() => sortPinned(trackedRepos), [trackedRepos]);
+
+  const showToast = useCallback((message: string) => setToast({ message }), []);
   const isOnline = useOnlineStatus();
   const session = useGitHubSession();
   const { status: authStatus, deviceUser } = session;
@@ -86,7 +122,7 @@ export default function App() {
     refreshRepo,
     forgetResults,
   } = useArtifacts({
-    trackedRepos,
+    trackedRepos: reposToFetch,
     ready: session.ready,
     accountKey: authStatus?.user?.login ?? (connected ? 'connected' : ''),
     deviceSignedIn: Boolean(deviceUser),
@@ -135,10 +171,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!toastMessage) return;
-    const timer = window.setTimeout(() => setToastMessage(null), 4000);
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), toast.onUndo ? 8000 : 4000);
     return () => window.clearTimeout(timer);
-  }, [toastMessage]);
+  }, [toast]);
+  useEffect(() => void loadDeviceAbis().then(setDeviceAbis), []);
 
   const navigate = useCallback((section: ActiveSection) => {
     setActiveSection(section);
@@ -163,7 +200,9 @@ export default function App() {
     [refreshRepo, trackedRepos],
   );
 
+  const closeLinking = useCallback(() => setLinkingRepo(null), []);
   const openAddModal = useCallback(() => {
+    setSharedRepo(null);
     setAddModalOpen(true);
     setMobileMenuOpen(false);
   }, []);
@@ -224,10 +263,78 @@ export default function App() {
   };
 
   const handleRemoveRepo = (fullName: string) => {
+    const isSame = (repo: TrackedRepo) => repo.fullName.toLowerCase() === fullName.toLowerCase();
+    const index = trackedRepos.findIndex(isSame);
+    const removed = trackedRepos[index];
+    if (!removed) return;
+    setTrackedRepos((prev) => prev.filter((repo) => !isSame(repo)));
+    setToast({
+      message: `Usunięto ${fullName}`,
+      onUndo: () =>
+        setTrackedRepos((prev) =>
+          prev.some(isSame) ? prev : [...prev.slice(0, index), removed, ...prev.slice(index)],
+        ),
+    });
+  };
+
+  const handleUpdateRepo = (fullName: string, changes: Partial<TrackedRepo>) =>
     setTrackedRepos((prev) =>
-      prev.filter((r) => r.fullName.toLowerCase() !== fullName.toLowerCase()),
+      prev.map((repo) => (repo.fullName === fullName ? { ...repo, ...changes } : repo)),
     );
-    showToast(`Usunięto ${fullName} z listy śledzonych.`);
+
+  useSharedRepo((shared) => {
+    setMobileMenuOpen(false);
+    if (!shared) {
+      showToast('Udostępniony tekst nie zawiera adresu repozytorium GitHub.');
+      return;
+    }
+    const known = trackedRepos.find(
+      (repo) => repo.fullName.toLowerCase() === shared.fullName.toLowerCase(),
+    );
+    if (known) {
+      setAddModalOpen(false);
+      selectRepo(known.fullName);
+      return;
+    }
+    setSharedRepo(shared);
+    setAddModalOpen(true);
+  });
+
+  const backupContent = () =>
+    createBackup({ repos: trackedRepos, settings: unzipSettings, installs: loadInstallRecords() });
+  const handleSaveBackup = () =>
+    saveBackupFile(backupContent())
+      .then(showToast)
+      .catch(() => showToast('Nie udało się zapisać kopii.'));
+  const handleShareBackup = () =>
+    shareBackupFile(backupContent()).catch(() => showToast('Nie udało się udostępnić kopii.'));
+  const handleRestoreBackup = async (file: File) => {
+    const backup = await readBackupFile(file).catch(() => null);
+    if (!backup) {
+      showToast('To nie jest kopia zapasowa ArtefaktHub.');
+      return;
+    }
+    const previous = {
+      repos: trackedRepos,
+      settings: unzipSettings,
+      installs: loadInstallRecords(),
+    };
+    const isKnown = (uid: string, launchedAt: number) =>
+      previous.installs.some((item) => item.uid === uid && item.launchedAt === launchedAt);
+    saveInstallRecords([
+      ...previous.installs,
+      ...backup.installs.filter((item) => !isKnown(item.uid, item.launchedAt)),
+    ]);
+    setTrackedRepos(restoreRepos(trackedRepos, backup.repos));
+    setUnzipSettings((prev) => ({ ...prev, ...backup.settings }));
+    setToast({
+      message: `Wczytano kopię, repozytoria: ${backup.repos.length}`,
+      onUndo: () => {
+        saveInstallRecords(previous.installs);
+        setTrackedRepos(previous.repos);
+        setUnzipSettings(previous.settings);
+      },
+    });
   };
 
   const resultsByRepo = useMemo(
@@ -300,8 +407,15 @@ export default function App() {
     [buildArtifacts, filters, selectedRepoFilter],
   );
   const releases = useMemo(
-    () => groupReleases(releaseFiles, releaseFilters, selectedRepoFilter, isNativeCapacitorApp()),
-    [releaseFiles, releaseFilters, selectedRepoFilter],
+    () =>
+      groupReleases(
+        releaseFiles,
+        releaseFilters,
+        selectedRepoFilter,
+        isNativeCapacitorApp(),
+        deviceAbis,
+      ),
+    [releaseFiles, releaseFilters, selectedRepoFilter, deviceAbis],
   );
   const reposWithoutReleaseFiles = useMemo(
     () =>
@@ -348,7 +462,20 @@ export default function App() {
       },
     ]);
   };
-  const updates = useAppUpdates(allFiles);
+  const { updates, installed } = useAppUpdates(allFiles, trackedRepos, deviceAbis);
+  const getNotes = (release: ReleaseGroup) =>
+    resultsByRepo.get(release.repoFullName.toLowerCase())?.releaseNotes?.[release.tag];
+  /** Shows the files of an update that the user has to choose from. */
+  const openUpdateFiles = (artifact: ArtifactItem) => {
+    if (artifact.source === 'release') {
+      setReleaseFilters(DEFAULT_RELEASE_FILTERS);
+      setActiveSection('releases');
+    } else {
+      setFilters(DEFAULT_FILTERS);
+      setActiveSection('artifacts');
+    }
+    setSelectedRepoFilter(artifact.repoFullName);
+  };
 
   const folderLabel =
     directoryHandle?.name ??
@@ -358,7 +485,7 @@ export default function App() {
     <Sidebar
       activeSection={activeSection}
       selectedRepoFilter={selectedRepoFilter}
-      trackedRepos={trackedRepos}
+      trackedRepos={orderedRepos}
       resultsByRepo={resultsByRepo}
       readyCount={readyBuildCount}
       releaseCount={releaseFiles.length}
@@ -459,7 +586,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setAddModalOpen(true)}
+              onClick={openAddModal}
               className="hidden h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-blue-700 sm:inline-flex"
             >
               <Plus className="h-4 w-4" />
@@ -539,6 +666,14 @@ export default function App() {
               sampleRepo={trackedRepos[0]?.fullName}
               unzipSettings={unzipSettings}
               directoryName={directoryHandle?.name ?? null}
+              backup={
+                <BackupSection
+                  canShare={isNativeCapacitorApp()}
+                  onSave={handleSaveBackup}
+                  onShare={handleShareBackup}
+                  onRestore={handleRestoreBackup}
+                />
+              }
               notificationsEnabled={notifications.enabled}
               onToggleNotifications={notifications.toggle}
               onUpdateUnzipSettings={setUnzipSettings}
@@ -553,6 +688,7 @@ export default function App() {
             <>
               <UpdatesPanel
                 updates={updates}
+                onShowFiles={openUpdateFiles}
                 onInstall={(artifact) => downloads.download(artifact, { install: true })}
               />
               <SummaryStrip stats={summaryStats} />
@@ -673,6 +809,7 @@ export default function App() {
                   )}
                   <ReleasesView
                     releases={releases}
+                    getNotes={getNotes}
                     loading={loading}
                     emptyRepos={selectedRepoFilter ? [] : reposWithoutReleaseFiles}
                     hasReleaseRepos={releaseRepos.length > 0}
@@ -694,7 +831,7 @@ export default function App() {
                 </>
               ) : (
                 <AppsGroupedView
-                  trackedRepos={trackedRepos}
+                  trackedRepos={orderedRepos}
                   resultsByRepo={resultsByRepo}
                   loading={loading}
                   canDirectDownload={canDirectDownload}
@@ -704,6 +841,10 @@ export default function App() {
                   onInspectContents={setInspectingArtifact}
                   onDownloadArtifact={downloads.download}
                   onRemoveRepo={handleRemoveRepo}
+                  deviceAbis={deviceAbis}
+                  onUpdateRepo={handleUpdateRepo}
+                  onLinkApp={isNativeCapacitorApp() ? setLinkingRepo : undefined}
+                  getInstalledVersion={(name) => installed.get(name)?.versionName}
                   onOpenAddModal={openAddModal}
                 />
               )}
@@ -716,7 +857,8 @@ export default function App() {
 
       <AddRepoModal
         open={addModalOpen}
-        defaultTrack={activeSection === 'releases' ? 'releases' : 'all'}
+        defaultTrack={sharedRepo?.track ?? (activeSection === 'releases' ? 'releases' : 'all')}
+        initialInput={sharedRepo?.fullName ?? ''}
         onClose={() => setAddModalOpen(false)}
         trackedRepos={trackedRepos}
         onAddRepos={handleAddRepos}
@@ -724,6 +866,17 @@ export default function App() {
         connectedLogin={authStatus?.user?.login ?? null}
         useDirectMode={Boolean(deviceUser) || isNativeCapacitorApp()}
       />
+
+      {linkingRepo && (
+        <LinkAppModal
+          repo={linkingRepo}
+          onClose={closeLinking}
+          onChoose={(installedApp) => {
+            handleUpdateRepo(linkingRepo.fullName, { installedApp });
+            closeLinking();
+          }}
+        />
+      )}
 
       {inspectingArtifact && (
         <ArtifactContentsModal
@@ -737,9 +890,21 @@ export default function App() {
       <div className="fixed right-4 bottom-20 left-4 z-50 flex flex-col items-end gap-2 lg:right-5 lg:bottom-5 landscape-compact:bottom-4 pointer-events-none">
         <DownloadTray downloads={downloads.active} onCancel={downloads.cancel} />
         <div role="status" aria-live="polite">
-          {toastMessage && (
-            <div className="rounded-lg border border-slate-200 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg dark:border-zinc-800 dark:bg-zinc-100 dark:text-black">
-              {toastMessage}
+          {toast && (
+            <div className="rounded-lg border border-slate-200 bg-slate-900 px-4 py-2.5 text-xs flex items-center gap-3 font-medium text-white shadow-lg dark:border-zinc-800 dark:bg-zinc-100 dark:text-black">
+              <span className="min-w-0 break-words">{toast.message}</span>
+              {toast.onUndo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toast.onUndo?.();
+                    setToast(null);
+                  }}
+                  className="pointer-events-auto -my-2 min-h-[44px] shrink-0 px-1 font-semibold text-blue-300 dark:text-blue-700"
+                >
+                  Cofnij
+                </button>
+              )}
             </div>
           )}
         </div>

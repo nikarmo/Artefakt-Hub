@@ -56,6 +56,8 @@ export interface ArtifactItem {
   directDownloadPath: string;
   platform: ArtifactPlatform;
   detectedExtension: string | null;
+  /** "sha256:..." of the file (for Actions: of the ZIP); older files have none. */
+  digest?: string | null;
 }
 
 export interface RateLimitInfo {
@@ -70,6 +72,8 @@ export interface RepoArtifactsResult {
   totalCount: number;
   /** Older artifacts that exist on GitHub but were not loaded. */
   hiddenCount?: number;
+  /** Markdown descriptions by release tag. */
+  releaseNotes?: Record<string, string>;
   error?: string;
   statusCode?: number;
 }
@@ -94,6 +98,8 @@ export interface TrackedRepo {
   htmlUrl: string;
   addedAt: string;
   pinned?: boolean;
+  /** App on this phone that the repository publishes, chosen by the user. */
+  installedApp?: { packageName: string; label: string };
 }
 
 export interface ArtifactZipEntry {

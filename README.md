@@ -7,6 +7,17 @@ rozpakowuje i instaluje pliki APK.
 Przy dodawaniu repozytorium wybierasz, co śledzić: Actions, wydania albo jedno i drugie. Wydania
 można śledzić w dowolnym publicznym repozytorium, bez logowania.
 
+W aplikacji Android:
+
+- repozytorium można dodać z przeglądarki przez **Udostępnij → ArtefaktHub**
+- przy wydaniach z kilkoma APK zaznaczony jest plik pasujący do procesora telefonu
+- pobrany plik jest porównywany z sumą SHA-256 podaną przez GitHub, jeśli GitHub ją podaje
+- w **Aplikacjach** można powiązać repozytorium z aplikacją zainstalowaną z innego źródła, aby
+  widzieć jej aktualizacje
+
+**Ustawienia → Kopia zapasowa** zapisuje listę repozytoriów do pliku. Zrób ją przed odinstalowaniem
+aplikacji, na przykład przy zmianie klucza podpisu.
+
 ## Uruchomienie
 
 Wymagany Node.js 24 i [Bun](https://bun.sh) (zależności są zapisane w `bun.lock`).

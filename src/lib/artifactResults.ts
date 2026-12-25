@@ -2,6 +2,7 @@ import type { RepoArtifactsResult } from '../types/github';
 
 const CACHE_KEY = 'artefakthub_results_cache_v1';
 const MAX_CACHED_PER_SOURCE = 50;
+const MAX_CACHED_NOTES = 2;
 
 export interface CachedResults {
   savedAt: number;
@@ -27,6 +28,9 @@ export function saveCachedResults(cache: CachedResults): void {
         savedAt: cache.savedAt,
         results: cache.results.map((item) => ({
           ...item,
+          releaseNotes: Object.fromEntries(
+            Object.entries(item.releaseNotes ?? {}).slice(0, MAX_CACHED_NOTES),
+          ),
           artifacts: (['actions', 'release'] as const).flatMap((source) =>
             item.artifacts.filter((a) => a.source === source).slice(0, MAX_CACHED_PER_SOURCE),
           ),
