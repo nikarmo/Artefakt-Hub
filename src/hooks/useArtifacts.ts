@@ -17,6 +17,7 @@ import {
 import { fetchBatchArtifactsDirect } from '../lib/directGithubClient';
 
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
+const AGE_CHECK_MS = 60 * 1000;
 const NO_LIMIT_INFO: RateLimitInfo = { remaining: null, limit: null, resetAt: null };
 
 async function fetchFromBackend(repos: TrackedRepo[]): Promise<BatchArtifactsResponse> {
@@ -210,11 +211,14 @@ export function useArtifacts({
     };
     document.addEventListener('visibilitychange', refreshIfOld);
     window.addEventListener('online', refresh);
+    // An open app also keeps up; without an account GitHub allows too few requests for that.
+    const timer = accountKey ? window.setInterval(refreshIfOld, AGE_CHECK_MS) : undefined;
     return () => {
+      window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshIfOld);
       window.removeEventListener('online', refresh);
     };
-  }, [refresh]);
+  }, [refresh, accountKey]);
 
   return {
     results,
