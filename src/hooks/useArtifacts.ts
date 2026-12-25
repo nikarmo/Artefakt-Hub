@@ -203,6 +203,14 @@ export function useArtifacts({
     [ready, trackedRepos, stale, refresh, deviceSignedIn, backendCanDownload, updatedAt],
   );
 
+  /** Refreshes the whole list after the user opens another view. */
+  const refreshOnOpen = useCallback(() => {
+    if (fullLoad.current) return;
+    // Without an account GitHub allows too few requests to ask again on every click.
+    if (!accountKey && Date.now() - lastAttempt.current <= AUTO_REFRESH_MS) return;
+    refresh();
+  }, [accountKey, refresh]);
+
   // Coming back to the app or going online refreshes data older than a few minutes.
   useEffect(() => {
     const refreshIfOld = () => {
@@ -229,6 +237,7 @@ export function useArtifacts({
     loading,
     error,
     refresh,
+    refreshOnOpen,
     refreshRepo,
     forgetResults,
   };
