@@ -249,7 +249,12 @@ async function nativeSave(
   const checked = file.verified ? ' (suma kontrolna zgodna)' : '';
   if (!install) return `Zapisano: ${saved}${checked}`;
 
+  // Saved first: when ArtefaktHub updates itself, Android closes it right after the installer.
+  const records = loadInstallRecords();
+  const apk = await ArtefaktNative.getApkInfo({ path: file.path }).catch(() => null);
+  if (apk) saveInstallRecords(addInstallRecord(records, artifact, apk));
   const result = await ArtefaktNative.installApk({ path: file.path }).catch(() => null);
+  if (!result || result.needsPermission) saveInstallRecords(records);
   if (!result) {
     return saved
       ? `Zapisano: ${saved}, ale instalator się nie otworzył.`
@@ -258,8 +263,6 @@ async function nativeSave(
   if (result.needsPermission) {
     return 'Włącz „Zezwalaj z tego źródła” dla ArtefaktHub, a następnie kliknij Pobierz ponownie.';
   }
-  const apk = await ArtefaktNative.getApkInfo({ path: file.path }).catch(() => null);
-  if (apk) saveInstallRecords(addInstallRecord(loadInstallRecords(), artifact, apk));
   return `Uruchomiono instalator: ${file.filename}${checked}`;
 }
 

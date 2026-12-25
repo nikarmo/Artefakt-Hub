@@ -105,6 +105,42 @@ function currentRecord(
     .sort((a, b) => b.launchedAt - a.launchedAt)[0];
 }
 
+const isMainBranch = (branch: string | null) => branch === 'main' || branch === 'master';
+
+const versionWords = (text: string) =>
+  ` ${text
+    .toLowerCase()
+    .replace(/(?<![a-z0-9])v(?=\d)/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .join(' ')} `;
+
+/** When the installed build was made; files made later are updates. */
+function installedBuildTime(
+  record: InstallRecord,
+  app: AppVersion,
+  artifacts: ArtifactItem[],
+): number {
+  const recorded = Date.parse(record.buildCreatedAt);
+  if (!record.versionName || record.versionName === app.versionName) return recorded;
+  // Another version is installed than the one in the record: find it by its name.
+  const version = versionWords(app.versionName);
+  const matching = version.trim()
+    ? artifacts.filter((item) =>
+        versionWords(`${item.releaseTag ?? ''} ${item.name}`).includes(version),
+      )
+    : [];
+  // Unknown build: it certainly existed when it was installed.
+  if (matching.length === 0) return Math.max(recorded, app.lastUpdateTime);
+  return Math.max(...matching.map((item) => Date.parse(item.createdAt)));
+}
+
+/** "ArtefaktHub-android-v1.8.0-b24" -> "v1.8.0-b24"; release files use the tag. */
+export function versionLabel(artifact: ArtifactItem): string {
+  if (artifact.releaseTag) return artifact.releaseTag;
+  return artifact.name.match(/(?<![a-z0-9])v?\d+(?:\.\d+)+.*$/i)?.[0] ?? artifact.name;
+}
+
 export function findUpdates(
   records: InstallRecord[],
   installed: Map<string, AppVersion>,
@@ -129,16 +165,21 @@ export function findUpdates(
     }
     if (!current) continue;
 
-    const newest = artifacts
+    const sameApp = artifacts.filter(
+      (item) =>
+        sameRepo(item.repoFullName, current.repoFullName) &&
+        item.source === current.source &&
+        artifactStem(item.name) === current.stem,
+    );
+    const installedSince = installedBuildTime(current, app, sameApp);
+    const newest = sameApp
       .filter(
         (item) =>
-          item.repoFullName.toLowerCase() === current.repoFullName.toLowerCase() &&
-          item.source === current.source &&
-          item.headBranch === current.branch &&
+          // A test build from a pull request is followed by the merged version too.
+          (item.headBranch === current.branch || isMainBranch(item.headBranch)) &&
           (current.prerelease || !item.prerelease) &&
-          artifactStem(item.name) === current.stem &&
           getExpiryInfo(item.expiresAt, item.expired).status !== 'expired' &&
-          Date.parse(item.createdAt) > Date.parse(current.buildCreatedAt),
+          Date.parse(item.createdAt) > installedSince,
       )
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
     if (newest) {

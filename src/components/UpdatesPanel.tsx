@@ -1,6 +1,6 @@
 import { Download, List } from 'lucide-react';
 import type { ArtifactItem } from '../types/github';
-import type { AppUpdate } from '../lib/appUpdates';
+import { versionLabel, type AppUpdate } from '../lib/appUpdates';
 import { formatRelativeTime } from '../lib/formatters';
 
 interface UpdatesPanelProps {
@@ -27,9 +27,13 @@ export function UpdatesPanel({ updates, onInstall, onShowFiles }: UpdatesPanelPr
           >
             <div className="min-w-0">
               <div className="truncate text-sm font-medium">{artifact.repo}</div>
-              <div className="truncate text-xs text-slate-500 dark:text-zinc-400">
-                Masz {installedVersion || 'starszy build'} · nowy:{' '}
-                {artifact.releaseTag ?? artifact.name}, {formatRelativeTime(artifact.createdAt)}
+              <div className="mt-0.5 text-sm break-words tabular-nums">
+                {installedVersion || 'starszy build'} →{' '}
+                <span className="font-semibold">{versionLabel(artifact)}</span>
+              </div>
+              <div className="mt-0.5 text-xs break-words text-slate-500 dark:text-zinc-400">
+                {artifact.headBranch ? `Gałąź ${artifact.headBranch} · ` : ''}
+                {formatRelativeTime(artifact.createdAt)}
               </div>
             </div>
             <button

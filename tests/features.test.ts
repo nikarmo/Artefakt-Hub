@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { apkAbis, installableApks, matchApks } from '../src/lib/apkMatch.ts';
-import { findUpdates, type InstallRecord } from '../src/lib/appUpdates.ts';
+import { findUpdates, versionLabel, type InstallRecord } from '../src/lib/appUpdates.ts';
 import { createBackup, parseBackup, restoreRepos } from '../src/lib/backup.ts';
 import { decryptBackup, encryptBackup, isEncryptedBackup } from '../src/lib/backupCrypto.ts';
 import { parseInline, parseMarkdown } from '../src/lib/markdown.ts';
@@ -8,7 +8,7 @@ import { sortPinned } from '../src/lib/releases.ts';
 import { findSharedRepo } from '../src/lib/sharedLink.ts';
 import { STARTER_REPOS } from '../src/lib/storage.ts';
 import { compareVersions } from '../src/lib/versions.ts';
-import { fetchRepoFiles, mapReleaseAssets } from '../src/shared/github.ts';
+import { fetchRepoFiles, mapArtifact, mapReleaseAssets } from '../src/shared/github.ts';
 import type { TrackedRepo } from '../src/types/github.ts';
 
 const PHONE = ['arm64-v8a', 'armeabi-v7a', 'armeabi'];
@@ -240,4 +240,79 @@ it('protects the backup with a password', async () => {
   expect(await decryptBackup(JSON.stringify(damaged), 'zażółć gęślą')).toBeNull();
   expect(isEncryptedBackup(JSON.stringify({ ...file, iterations: 1e12 }))).toBe(false);
   expect(await encryptBackup(plain, 'zażółć gęślą')).not.toBe(locked);
+});
+
+describe('frequent builds of one app', () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 25, 0, minute)).toISOString();
+  const build = (name: string, branch: string, minute: number) =>
+    mapArtifact(
+      {
+        id: minute,
+        name: `Hub-android-${name}`,
+        size_in_bytes: 1,
+        expired: false,
+        created_at: at(minute),
+        updated_at: at(minute),
+        expires_at: '2999-01-01T00:00:00Z',
+        workflow_run: { id: minute, head_branch: branch },
+      },
+      'me',
+      'hub',
+    );
+  const b22 = build('v1.7.0-b22', 'main', 1);
+  const b24 = build('v1.8.0-b24', 'main', 25);
+  const b25 = build('v1.8.1-b25', 'feature', 50);
+  const b26 = build('v1.8.1-b26', 'main', 52);
+  const record = (item: typeof b22, versionName: string) =>
+    ({
+      packageName: 'me.hub',
+      versionName,
+      launchedAt: Date.parse(item.createdAt) + 1000,
+      buildCreatedAt: item.createdAt,
+      repoFullName: 'me/hub',
+      source: 'actions',
+      stem: 'hub-android',
+      branch: item.headBranch,
+      prerelease: false,
+    }) as InstallRecord;
+  const offer = (item: InstallRecord, versionName: string, minute: number, files: (typeof b22)[]) =>
+    findUpdates(
+      [item],
+      new Map([
+        [
+          'me.hub',
+          {
+            packageName: 'me.hub',
+            versionName,
+            versionCode: 1,
+            lastUpdateTime: Date.parse(at(minute)),
+          },
+        ],
+      ]),
+      files,
+    )[0]?.artifact.name;
+
+  it('skips versions in between and test builds of other branches', () => {
+    const main = record(b22, '1.7.0+b22');
+    expect(offer(main, '1.7.0+b22', 2, [b25, b24, b22])).toBe(b24.name);
+    expect(offer(main, '1.7.0+b22', 2, [b26, b25, b24, b22])).toBe(b26.name);
+  });
+
+  it('moves from a test build to the merged version', () => {
+    const test = record(b25, '1.8.1+b25');
+    expect(offer(test, '1.8.1+b25', 51, [b25, b24, b22])).toBeUndefined();
+    expect(offer(test, '1.8.1+b25', 51, [b26, b25, b24, b22])).toBe(b26.name);
+  });
+
+  it('recognises an installed version that was not recorded', () => {
+    const old = record(b22, '1.7.0+b22');
+    expect(offer(old, '1.8.0+b24', 60, [b24, b22])).toBeUndefined();
+    expect(offer(old, '1.8.0+b24', 60, [b26, b24, b22])).toBe(b26.name);
+    expect(offer(old, '9.9', 60, [b26, b24, b22])).toBeUndefined();
+  });
+
+  it('labels files with the version only', () => {
+    expect(versionLabel(b24)).toBe('v1.8.0-b24');
+    expect(versionLabel(build('nightly', 'main', 1))).toBe('Hub-android-nightly');
+  });
 });
