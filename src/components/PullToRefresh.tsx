@@ -1,30 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, Check, RefreshCw } from 'lucide-react';
-import type { RefreshPhase } from '../hooks/useRefreshPhase';
+import { ArrowDown } from 'lucide-react';
 
 /** Finger movement that decides between pulling, scrolling and swiping sideways. */
 const SLOP = 10;
 const RESISTANCE = 0.5;
 const TRIGGER = 64;
 const MAX_PULL = 96;
-const REST = 56;
 
 interface PullToRefreshProps {
   enabled: boolean;
-  phase: RefreshPhase;
+  loading: boolean;
   onRefresh: () => void;
 }
 
-/** Pulling the page down from its very top refreshes the list. */
-export function PullToRefresh({ enabled, phase, onRefresh }: PullToRefreshProps) {
+/** Pulling the page down from its very top refreshes the list; the top bar shows the progress. */
+export function PullToRefresh({ enabled, loading, onRefresh }: PullToRefreshProps) {
   const [distance, setDistance] = useState(0);
-  /** The refresh was started by pulling, so its result is shown here as well. */
-  const [released, setReleased] = useState(false);
   const refreshRef = useRef(onRefresh);
   const busy = useRef(false);
   useEffect(() => {
     refreshRef.current = onRefresh;
-    busy.current = phase === 'spinning';
+    busy.current = loading;
   });
 
   useEffect(() => {
@@ -58,7 +54,6 @@ export function PullToRefresh({ enabled, phase, onRefresh }: PullToRefreshProps)
           return;
         }
         pulling = true;
-        setReleased(false);
       }
       // The page must not scroll or stretch together with the indicator.
       if (event.cancelable) event.preventDefault();
@@ -66,10 +61,7 @@ export function PullToRefresh({ enabled, phase, onRefresh }: PullToRefreshProps)
       setDistance(pulled);
     };
     const onEnd = () => {
-      if (pulling && pulled >= TRIGGER) {
-        setReleased(true);
-        refreshRef.current();
-      }
+      if (pulling && pulled >= TRIGGER) refreshRef.current();
       reset();
     };
 
@@ -86,18 +78,6 @@ export function PullToRefresh({ enabled, phase, onRefresh }: PullToRefreshProps)
     };
   }, [enabled]);
 
-  // Forget the pull once its result has been shown.
-  const wasActive = useRef(false);
-  useEffect(() => {
-    if (phase !== 'idle') wasActive.current = true;
-    else if (wasActive.current) {
-      wasActive.current = false;
-      setReleased(false);
-    }
-  }, [phase]);
-
-  const showsResult = released && phase !== 'idle';
-  const offset = distance > 0 ? distance : showsResult ? REST : 0;
   const ready = distance >= TRIGGER;
 
   return (
@@ -110,26 +90,18 @@ export function PullToRefresh({ enabled, phase, onRefresh }: PullToRefreshProps)
         className={`mx-auto flex h-10 w-10 items-center justify-center rounded-full border bg-white shadow-md dark:bg-zinc-900 ${
           distance > 0 ? '' : 'transition-all duration-200'
         } ${
-          showsResult && phase === 'done'
-            ? 'border-emerald-400 text-emerald-700 dark:border-emerald-700 dark:text-emerald-400'
-            : ready || showsResult
-              ? 'border-blue-400 text-blue-600 dark:border-blue-700 dark:text-blue-400'
-              : 'border-slate-200 text-slate-500 dark:border-zinc-700 dark:text-zinc-400'
+          ready
+            ? 'border-blue-400 text-blue-600 dark:border-blue-700 dark:text-blue-400'
+            : 'border-slate-200 text-slate-500 dark:border-zinc-700 dark:text-zinc-400'
         }`}
         style={{
-          transform: `translateY(${offset - 44}px)`,
-          opacity: offset === 0 ? 0 : Math.min(1, offset / 40),
+          transform: `translateY(${distance - 44}px)`,
+          opacity: Math.min(1, distance / 40),
         }}
       >
-        {showsResult && phase === 'done' ? (
-          <Check className="h-5 w-5" />
-        ) : showsResult ? (
-          <RefreshCw className="h-5 w-5 animate-spin" />
-        ) : (
-          <ArrowDown
-            className={`h-5 w-5 transition-transform duration-200 ${ready ? 'rotate-180' : ''}`}
-          />
-        )}
+        <ArrowDown
+          className={`h-5 w-5 transition-transform duration-200 ${ready ? 'rotate-180' : ''}`}
+        />
       </div>
     </div>
   );
