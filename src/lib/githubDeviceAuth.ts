@@ -330,7 +330,8 @@ export async function requestGitHubDeviceCode(
   }
 }
 
-async function fetchAuthenticatedUserNative(accessToken: string): Promise<GitHubUser | null> {
+/** "offline" when GitHub could not answer; null when it refused the token. */
+async function checkToken(accessToken: string): Promise<GitHubUser | 'offline' | null> {
   try {
     const resp = await CapacitorHttp.get({
       url: 'https://api.github.com/user',
@@ -342,14 +343,15 @@ async function fetchAuthenticatedUserNative(accessToken: string): Promise<GitHub
       connectTimeout: 12_000,
       readTimeout: 12_000,
     });
-    if (resp.status !== 200) return null;
+    if (resp.status === 401) return null;
+    if (resp.status !== 200) return 'offline';
     const raw = parseJsonData<{
       login?: string;
       name?: string | null;
       avatar_url?: string;
       html_url?: string;
     }>(resp.data);
-    if (!raw?.login) return null;
+    if (!raw?.login) return 'offline';
     return {
       login: raw.login,
       name: raw.name ?? null,
@@ -357,7 +359,7 @@ async function fetchAuthenticatedUserNative(accessToken: string): Promise<GitHub
       html_url: raw.html_url || `https://github.com/${raw.login}`,
     };
   } catch {
-    return null;
+    return 'offline';
   }
 }
 
@@ -396,8 +398,8 @@ export async function pollGitHubDeviceTokenOnce(
     }
 
     if (payload.access_token) {
-      const user = await fetchAuthenticatedUserNative(payload.access_token);
-      if (!user) {
+      const user = await checkToken(payload.access_token);
+      if (!user || user === 'offline') {
         return {
           status: 'error',
           error: 'Otrzymano token OAuth, ale nie udało się pobrać profilu użytkownika GitHub.',
@@ -495,4 +497,45 @@ export async function ensureFreshSession(): Promise<void> {
     refreshInFlight = null;
   });
   await refreshInFlight;
+}
+
+/** The sign-in for an encrypted backup; null when nobody is signed in on this phone. */
+export async function exportDeviceSession(): Promise<string | null> {
+  await ensureFreshSession();
+  return memorySession ? JSON.stringify(memorySession) : null;
+}
+
+/** GitHub App tokens that expire: GitHub replaces them, so an older copy stops working. */
+export function deviceSessionExpires(): boolean {
+  return Boolean(memorySession?.expiresAt);
+}
+
+export type SessionImport =
+  { status: 'connected'; user: GitHubUser } | { status: 'kept' | 'rejected' | 'offline' };
+
+/** Signs in with a session from a backup, after GitHub confirms that it still works. */
+export async function importDeviceSession(source: string): Promise<SessionImport> {
+  if (memorySession) return { status: 'kept' };
+  const session = parseStoredSession(source);
+  const clientId = validateGitHubClientId(session?.clientId ?? '');
+  if (!session || !clientId.ok || !TOKEN_PREFIX_RE.test(session.accessToken)) {
+    return { status: 'rejected' };
+  }
+  const imported = { ...session, clientId: clientId.value || undefined };
+  memorySession = imported;
+  await ensureFreshSession();
+  // A refresh stores the new token itself, so from here on only memorySession is right.
+  const current = memorySession;
+  if (!current) return { status: 'rejected' };
+  const user = await checkToken(current.accessToken);
+  if (user && user !== 'offline') {
+    await persistNativeSession({ ...current, user });
+    return { status: 'connected', user };
+  }
+  // The renewed token replaced the one in the backup: losing it would break the backup.
+  if (user === 'offline' && current !== imported) {
+    return { status: 'connected', user: current.user };
+  }
+  await clearDeviceSession();
+  return { status: user === 'offline' ? 'offline' : 'rejected' };
 }

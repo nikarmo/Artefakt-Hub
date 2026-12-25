@@ -47,6 +47,11 @@ import {
   type UnzipFolderSettings,
 } from './lib/folderUnzip';
 import { isNativeCapacitorApp } from './lib/apiBase';
+import {
+  deviceSessionExpires,
+  exportDeviceSession,
+  importDeviceSession,
+} from './lib/githubDeviceAuth';
 import { ArtefaktNative, loadDeviceAbis } from './lib/nativeBridge';
 import { useAndroidCompanion } from './hooks/useAndroidCompanion';
 import { useAppUpdates } from './hooks/useAppUpdates';
@@ -319,23 +324,28 @@ export default function App() {
     setAddModalOpen(true);
   });
 
-  const backupContent = () =>
-    createBackup({
-      repos: trackedRepos,
-      settings: unzipSettings,
-      installs: loadInstallRecords(),
-    });
-  const handleSaveBackup = async (password: string) => {
+  const backupContent = async (withLogin: boolean) =>
+    createBackup(
+      { repos: trackedRepos, settings: unzipSettings, installs: loadInstallRecords() },
+      withLogin ? await exportDeviceSession() : null,
+    );
+  const handleSaveBackup = async (password: string, withLogin: boolean) => {
     try {
-      const content = backupContent();
+      const content = await backupContent(withLogin && Boolean(password));
       showToast(await saveBackupFile(password ? await encryptBackup(content, password) : content));
     } catch {
       showToast('Nie udało się zapisać kopii.');
     }
   };
-  const handleSendBackup = async (password: string, target: 'share' | 'copy') => {
+  const handleSendBackup = async (
+    password: string,
+    withLogin: boolean,
+    target: 'share' | 'copy',
+  ) => {
     try {
-      const message = backupMessage(await encryptBackupAsText(backupContent(), password));
+      const message = backupMessage(
+        await encryptBackupAsText(await backupContent(withLogin), password),
+      );
       const result = await (target === 'share'
         ? shareBackupText(message)
         : copyBackupText(message));
@@ -348,7 +358,7 @@ export default function App() {
       );
     }
   };
-  const handleRestoreBackup = (content: string | null) => {
+  const handleRestoreBackup = async (content: string | null, wasEncrypted: boolean) => {
     const backup = content === null ? null : parseBackup(content);
     if (!backup) {
       showToast(
@@ -371,14 +381,25 @@ export default function App() {
     ]);
     setTrackedRepos(restoreRepos(trackedRepos, backup.repos));
     setUnzipSettings((prev) => ({ ...prev, ...backup.settings }));
-    setToast({
-      message: `Wczytano kopię, repozytoria: ${backup.repos.length}`,
-      onUndo: () => {
-        saveInstallRecords(previous.installs);
-        setTrackedRepos(previous.repos);
-        setUnzipSettings(previous.settings);
-      },
-    });
+    const message = `Wczytano kopię, repozytoria: ${backup.repos.length}.`;
+    const onUndo = () => {
+      saveInstallRecords(previous.installs);
+      setTrackedRepos(previous.repos);
+      setUnzipSettings(previous.settings);
+    };
+    setToast({ message, onUndo });
+
+    // A readable file could come from anyone, so it must not sign in to an account.
+    if (!backup.session || !wasEncrypted || !isNativeCapacitorApp()) return;
+    const login = await importDeviceSession(backup.session);
+    if (login.status === 'connected') session.setDeviceUser(login.user);
+    const loginMessage = {
+      connected: login.status === 'connected' ? `Zalogowano jako @${login.user.login}.` : '',
+      kept: 'Pozostajesz na obecnym koncie GitHub.',
+      rejected: 'Zapisane logowanie wygasło, zaloguj się ponownie.',
+      offline: 'Brak połączenia z GitHub: wczytaj kopię ponownie, aby się zalogować.',
+    }[login.status];
+    setToast({ message: `${message} ${loginMessage}`, onUndo });
   };
 
   const resultsByRepo = useMemo(
@@ -712,6 +733,9 @@ export default function App() {
               directoryName={directoryHandle?.name ?? null}
               backup={
                 <BackupSection
+                  login={
+                    deviceUser ? { name: deviceUser.login, expires: deviceSessionExpires() } : null
+                  }
                   incoming={incomingBackup}
                   onIncomingTaken={clearIncomingBackup}
                   onSave={handleSaveBackup}

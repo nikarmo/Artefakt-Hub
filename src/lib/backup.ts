@@ -16,12 +16,20 @@ export interface Backup {
   repos: TrackedRepo[];
   settings: Partial<UnzipFolderSettings>;
   installs: InstallRecord[];
+  /** GitHub sign-in, only in encrypted backups and only when the user asked for it. */
+  session: string | null;
 }
 
-/** The GitHub sign-in is left out on purpose: the file may end up in a cloud drive. */
-export function createBackup(backup: Backup): string {
+/** Pass a session only when the result gets encrypted: it gives access to the GitHub account. */
+export function createBackup(backup: Omit<Backup, 'session'>, session?: string | null): string {
   return JSON.stringify(
-    { app: 'ArtefaktHub', version: 1, exportedAt: new Date().toISOString(), ...backup },
+    {
+      app: 'ArtefaktHub',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      ...backup,
+      ...(session ? { session } : {}),
+    },
     null,
     2,
   );
@@ -105,6 +113,7 @@ export function parseBackup(source: string): Backup | null {
     repos: list(data.repos).flatMap(readRepo),
     settings,
     installs: list(data.installs).flatMap(readInstall),
+    session: text(data.session) || null,
   };
 }
 

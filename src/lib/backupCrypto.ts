@@ -1,6 +1,8 @@
 // Password protection of the backup: PBKDF2-SHA-256 and AES-256-GCM from the browser.
 
 export const MIN_PASSWORD_LENGTH = 8;
+/** A backup with the GitHub sign-in is worth guessing the password. */
+export const MIN_LOGIN_PASSWORD_LENGTH = 12;
 const ITERATIONS = 600_000;
 /** A modified file must not be able to freeze the app. */
 const MAX_ITERATIONS = 5_000_000;
