@@ -105,7 +105,7 @@ export function useArtifacts({
 
   const refresh = useCallback(() => setRefreshCount((count) => count + 1), []);
 
-  /** Called when the user opens a list with all repositories. */
+  /** Called when the user opens a list with all repositories or comes back to the app. */
   const refreshOnOpen = useCallback(() => {
     if (fullLoad.current) return;
     const minAge = accountKey ? OPEN_REFRESH_MS : OPEN_REFRESH_SIGNED_OUT_MS;
@@ -213,22 +213,28 @@ export function useArtifacts({
     [ready, trackedRepos, stale, refresh, deviceSignedIn, backendCanDownload, updatedAt],
   );
 
-  // Coming back to the app or going online refreshes data older than a few minutes.
+  // Coming back to the app or going online refreshes the list.
   useEffect(() => {
     const refreshIfOld = () => {
       if (document.visibilityState !== 'visible' || !navigator.onLine) return;
       if (Date.now() - lastAttempt.current > AUTO_REFRESH_MS) refresh();
     };
-    document.addEventListener('visibilitychange', refreshIfOld);
+    const refreshOnReturn = () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      // A request that hung while the app was in the background must not block a new one.
+      if (Date.now() - lastAttempt.current > AUTO_REFRESH_MS) refresh();
+      else refreshOnOpen();
+    };
+    document.addEventListener('visibilitychange', refreshOnReturn);
     window.addEventListener('online', refresh);
     // An open app also keeps up; without an account GitHub allows too few requests for that.
     const timer = accountKey ? window.setInterval(refreshIfOld, AGE_CHECK_MS) : undefined;
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refreshIfOld);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
       window.removeEventListener('online', refresh);
     };
-  }, [refresh, accountKey]);
+  }, [refresh, refreshOnOpen, accountKey]);
 
   return {
     results,
