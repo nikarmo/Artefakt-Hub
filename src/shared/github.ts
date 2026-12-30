@@ -1,6 +1,7 @@
 // GitHub mapping and fetching rules shared by the Express backend and the client,
 // so both show the same platforms, limits and error messages.
 import type {
+  ActiveRun,
   ArtifactItem,
   ArtifactPlatform,
   GitHubRepoSummary,
@@ -14,6 +15,7 @@ export const PAGE_SIZE = 100;
 export const MAX_ARTIFACT_PAGES = 3;
 export const MAX_REPO_PAGES = 5;
 export const RELEASES_PER_REPO = 10;
+const RECENT_RUNS = 20;
 const MAX_NOTES_LENGTH = 8000;
 /** The backend refuses more repositories per request; clients split longer lists. */
 export const MAX_REPOS_PER_BATCH = 25;
@@ -232,6 +234,32 @@ export function mapArtifact(raw: RawArtifact, owner: string, repo: string): Arti
   };
 }
 
+interface RawRun {
+  id: number;
+  name?: string | null;
+  display_title?: string | null;
+  head_branch?: string | null;
+  status?: string | null;
+  created_at: string;
+  run_started_at?: string | null;
+}
+
+/** Runs that have not finished yet, newest first. */
+export function mapActiveRuns(data: unknown, owner: string, repo: string): ActiveRun[] {
+  const runs = (data as { workflow_runs?: RawRun[] } | null)?.workflow_runs ?? [];
+  return runs
+    .filter((run) => run.status && run.status !== 'completed')
+    .map((run) => ({
+      id: run.id,
+      title: run.display_title || run.name || `#${run.id}`,
+      workflow: run.name ?? '',
+      branch: run.head_branch ?? null,
+      running: run.status === 'in_progress',
+      startedAt: run.run_started_at || run.created_at,
+      url: `https://github.com/${owner}/${repo}/actions/runs/${run.id}`,
+    }));
+}
+
 export function mapReleaseAssets(raw: RawRelease, owner: string, repo: string): ArtifactItem[] {
   if (raw.draft) return [];
   return (raw.assets ?? [])
@@ -290,7 +318,7 @@ export function parseRepoTrack(value: string | undefined): RepoTrack {
 
 const NOT_FETCHED: GitHubJsonResponse = { status: 200, headers: {}, data: null };
 
-/** Fetches Actions artifacts (paged) and release assets of one repository. */
+/** Fetches Actions artifacts (paged), unfinished runs and release assets of one repository. */
 export async function fetchRepoFiles(
   owner: string,
   repo: string,
@@ -300,7 +328,7 @@ export async function fetchRepoFiles(
 ): Promise<{ result: RepoArtifactsResult; rateLimit: RateLimitInfo }> {
   const repoFullName = `${owner}/${repo}`;
   const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
-  const [firstPage, releases] = await Promise.all([
+  const [firstPage, releases, runs] = await Promise.all([
     track === 'releases'
       ? NOT_FETCHED
       : getJson(`${base}/actions/artifacts?per_page=${PAGE_SIZE}&page=1`),
@@ -311,6 +339,10 @@ export async function fetchRepoFiles(
           if (track === 'releases') throw err;
           return null;
         }),
+    // Signed out, the limit of 60 requests per hour is too small for this extra.
+    track === 'releases' || !authenticated
+      ? null
+      : getJson(`${base}/actions/runs?per_page=${RECENT_RUNS}`).catch(() => null),
   ]);
   const main = track === 'releases' && releases ? releases : firstPage;
   let rateLimit = parseRateLimit(main.headers);
@@ -366,6 +398,7 @@ export async function fetchRepoFiles(
       totalCount,
       hiddenCount: Math.max(0, totalCount - unique.size),
       releaseNotes,
+      activeRuns: runs && isOk(runs.status) ? mapActiveRuns(runs.data, owner, repo) : [],
     },
     rateLimit,
   };

@@ -18,6 +18,8 @@ import { fetchBatchArtifactsDirect } from '../lib/directGithubClient';
 
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
 const AGE_CHECK_MS = 60 * 1000;
+/** While builds are running, one of their repositories is checked this often. */
+const BUILD_CHECK_MS = 20 * 1000;
 /** Switching lists back and forth must not use up the GitHub limit (60 per hour signed out). */
 const OPEN_REFRESH_MS = 10 * 1000;
 const OPEN_REFRESH_SIGNED_OUT_MS = 60 * 1000;
@@ -212,6 +214,24 @@ export function useArtifacts({
     },
     [ready, trackedRepos, stale, refresh, deviceSignedIn, backendCanDownload, updatedAt],
   );
+
+  // Follow running builds until their files appear. One repository at a time keeps the number
+  // of requests the same however many builds are running.
+  const buildTurn = useRef(0);
+  const buildingRepos = results
+    .filter((item) => item.activeRuns?.length)
+    .map((item) => item.repoFullName)
+    .join(',');
+  useEffect(() => {
+    if (!accountKey || !buildingRepos || stale || loading) return;
+    const names = buildingRepos.split(',');
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      buildTurn.current += 1;
+      void refreshRepo(names[buildTurn.current % names.length]);
+    }, BUILD_CHECK_MS);
+    return () => window.clearInterval(timer);
+  }, [accountKey, buildingRepos, stale, loading, refreshRepo]);
 
   // Coming back to the app or going online refreshes the list.
   useEffect(() => {
