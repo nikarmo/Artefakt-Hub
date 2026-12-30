@@ -66,14 +66,15 @@ export interface RateLimitInfo {
   resetAt: string | null;
 }
 
-/** A workflow run that is queued or in progress. */
-export interface ActiveRun {
+/** A workflow run that has not finished or has recently failed. */
+export interface BuildRun {
   id: number;
   title: string;
   workflow: string;
   branch: string | null;
-  running: boolean;
-  startedAt: string;
+  state: 'queued' | 'running' | 'failed';
+  /** Start of the run; for a failed one, its end. */
+  since: string;
   url: string;
 }
 
@@ -86,7 +87,7 @@ export interface RepoArtifactsResult {
   /** Markdown descriptions by release tag. */
   releaseNotes?: Record<string, string>;
   /** Only fetched with a GitHub account. */
-  activeRuns?: ActiveRun[];
+  buildRuns?: BuildRun[];
   error?: string;
   statusCode?: number;
 }

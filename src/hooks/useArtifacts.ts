@@ -219,7 +219,7 @@ export function useArtifacts({
   // of requests the same however many builds are running.
   const buildTurn = useRef(0);
   const buildingRepos = results
-    .filter((item) => item.activeRuns?.length)
+    .filter((item) => item.buildRuns?.some((run) => run.state !== 'failed'))
     .map((item) => item.repoFullName)
     .join(',');
   useEffect(() => {

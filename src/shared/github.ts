@@ -1,9 +1,9 @@
 // GitHub mapping and fetching rules shared by the Express backend and the client,
 // so both show the same platforms, limits and error messages.
 import type {
-  ActiveRun,
   ArtifactItem,
   ArtifactPlatform,
+  BuildRun,
   GitHubRepoSummary,
   RateLimitInfo,
   RepoArtifactsResult,
@@ -16,6 +16,8 @@ export const MAX_ARTIFACT_PAGES = 3;
 export const MAX_REPO_PAGES = 5;
 export const RELEASES_PER_REPO = 10;
 const RECENT_RUNS = 20;
+const FAILED_RUN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const FAILED_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure'];
 const MAX_NOTES_LENGTH = 8000;
 /** The backend refuses more repositories per request; clients split longer lists. */
 export const MAX_REPOS_PER_BATCH = 25;
@@ -240,24 +242,50 @@ interface RawRun {
   display_title?: string | null;
   head_branch?: string | null;
   status?: string | null;
+  conclusion?: string | null;
+  workflow_id?: number;
   created_at: string;
+  updated_at?: string;
   run_started_at?: string | null;
 }
 
-/** Runs that have not finished yet, newest first. */
-export function mapActiveRuns(data: unknown, owner: string, repo: string): ActiveRun[] {
+/**
+ * Unfinished runs and recent failures, newest first. A failure is left out once the same
+ * workflow has run again on that branch.
+ */
+export function mapBuildRuns(
+  data: unknown,
+  owner: string,
+  repo: string,
+  now = Date.now(),
+): BuildRun[] {
   const runs = (data as { workflow_runs?: RawRun[] } | null)?.workflow_runs ?? [];
-  return runs
-    .filter((run) => run.status && run.status !== 'completed')
-    .map((run) => ({
-      id: run.id,
-      title: run.display_title || run.name || `#${run.id}`,
-      workflow: run.name ?? '',
-      branch: run.head_branch ?? null,
-      running: run.status === 'in_progress',
-      startedAt: run.run_started_at || run.created_at,
-      url: `https://github.com/${owner}/${repo}/actions/runs/${run.id}`,
-    }));
+  const seen = new Set<string>();
+  // GitHub lists the newest runs first.
+  return runs.flatMap((run) => {
+    const key = `${run.workflow_id ?? run.name}:${run.head_branch}`;
+    const isLatest = !seen.has(key);
+    seen.add(key);
+
+    const endedAt = run.updated_at || run.created_at;
+    const failed =
+      run.status === 'completed' &&
+      isLatest &&
+      FAILED_CONCLUSIONS.includes(run.conclusion ?? '') &&
+      now - Date.parse(endedAt) < FAILED_RUN_MAX_AGE_MS;
+    if (!run.status || (run.status === 'completed' && !failed)) return [];
+    return [
+      {
+        id: run.id,
+        title: run.display_title || run.name || `#${run.id}`,
+        workflow: run.name ?? '',
+        branch: run.head_branch ?? null,
+        state: failed ? 'failed' : run.status === 'in_progress' ? 'running' : 'queued',
+        since: failed ? endedAt : run.run_started_at || run.created_at,
+        url: `https://github.com/${owner}/${repo}/actions/runs/${run.id}`,
+      } satisfies BuildRun,
+    ];
+  });
 }
 
 export function mapReleaseAssets(raw: RawRelease, owner: string, repo: string): ArtifactItem[] {
@@ -318,7 +346,7 @@ export function parseRepoTrack(value: string | undefined): RepoTrack {
 
 const NOT_FETCHED: GitHubJsonResponse = { status: 200, headers: {}, data: null };
 
-/** Fetches Actions artifacts (paged), unfinished runs and release assets of one repository. */
+/** Fetches Actions artifacts (paged), unfinished or failed runs and release assets of one repository. */
 export async function fetchRepoFiles(
   owner: string,
   repo: string,
@@ -398,7 +426,7 @@ export async function fetchRepoFiles(
       totalCount,
       hiddenCount: Math.max(0, totalCount - unique.size),
       releaseNotes,
-      activeRuns: runs && isOk(runs.status) ? mapActiveRuns(runs.data, owner, repo) : [],
+      buildRuns: runs && isOk(runs.status) ? mapBuildRuns(runs.data, owner, repo) : [],
     },
     rateLimit,
   };

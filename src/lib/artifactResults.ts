@@ -28,8 +28,8 @@ export function saveCachedResults(cache: CachedResults): void {
         savedAt: cache.savedAt,
         results: cache.results.map((item) => ({
           ...item,
-          // They will have finished long before the copy is shown.
-          activeRuns: undefined,
+          // Out of date long before the copy is shown.
+          buildRuns: undefined,
           releaseNotes: Object.fromEntries(
             Object.entries(item.releaseNotes ?? {}).slice(0, MAX_CACHED_NOTES),
           ),
