@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   fetchRepoFiles,
   inferArtifactPlatform,
+  mapBuildRuns,
   type GitHubJsonFetcher,
 } from '../src/shared/github.ts';
 import { isSafeZipEntryPath, pickAutoUnzipEntry } from '../src/shared/zipRules.ts';
@@ -134,14 +135,41 @@ describe('fetchRepoFiles', () => {
       return { status: 200, headers: {}, data: { workflow_runs } };
     };
     const signedOut = await fetchRepoFiles('o', 'r', withRuns, false);
-    expect(signedOut.result.activeRuns).toEqual([]);
+    expect(signedOut.result.buildRuns).toEqual([]);
     expect(paths.some((path) => path.includes('/actions/runs'))).toBe(false);
 
     const { result } = await fetchRepoFiles('o', 'r', withRuns, true);
-    expect(result.activeRuns?.map((item) => [item.id, item.running])).toEqual([
-      [3, false],
-      [2, true],
+    expect(result.buildRuns?.map((item) => [item.id, item.state])).toEqual([
+      [3, 'queued'],
+      [2, 'running'],
     ]);
-    expect(result.activeRuns?.[1].url).toBe('https://github.com/o/r/actions/runs/2');
+    expect(result.buildRuns?.[1].url).toBe('https://github.com/o/r/actions/runs/2');
+  });
+});
+
+describe('mapBuildRuns', () => {
+  const now = Date.parse('2026-01-02T00:00:00Z');
+  const run = (id: number, conclusion: string | null, branch: string, hoursAgo = 1) => ({
+    id,
+    workflow_id: 1,
+    name: 'Build',
+    head_branch: branch,
+    status: conclusion ? 'completed' : 'in_progress',
+    conclusion,
+    created_at: '2025-12-01T00:00:00Z',
+    updated_at: new Date(now - hoursAgo * 3_600_000).toISOString(),
+  });
+  const shown = (runs: unknown[]) =>
+    mapBuildRuns({ workflow_runs: runs }, 'o', 'r', now).map((item) => [item.id, item.state]);
+
+  it('shows a failure until the same workflow runs again on that branch', () => {
+    expect(shown([run(1, 'failure', 'main')])).toEqual([[1, 'failed']]);
+    expect(shown([run(2, 'success', 'main'), run(1, 'failure', 'main')])).toEqual([]);
+    expect(shown([run(2, null, 'main'), run(1, 'failure', 'main')])).toEqual([[2, 'running']]);
+    expect(shown([run(2, 'success', 'other'), run(1, 'failure', 'main')])).toEqual([[1, 'failed']]);
+  });
+
+  it('leaves out cancelled runs and old failures', () => {
+    expect(shown([run(2, 'cancelled', 'a'), run(1, 'failure', 'b', 25)])).toEqual([]);
   });
 });
