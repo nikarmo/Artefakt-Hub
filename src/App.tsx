@@ -80,6 +80,7 @@ import { RefreshButton } from './components/RefreshButton';
 import { ReleasesView } from './components/ReleasesView';
 import { Sidebar } from './components/Sidebar';
 import { SummaryStrip, type SummaryStats } from './components/SummaryStrip';
+import { ActiveBuildsPanel } from './components/ActiveBuildsPanel';
 import { UpdatesPanel } from './components/UpdatesPanel';
 
 const SECTION_TITLES: Record<ActiveSection, { short: string | null; heading: string }> = {
@@ -432,6 +433,22 @@ export default function App() {
     () => [...resultsByRepo.values()].filter((item) => item.error),
     [resultsByRepo],
   );
+  const activeBuilds = useMemo(
+    () =>
+      stale || !isOnline
+        ? []
+        : results
+            .filter(
+              (item) =>
+                !selectedRepoFilter ||
+                item.repoFullName.toLowerCase() === selectedRepoFilter.toLowerCase(),
+            )
+            .flatMap((item) =>
+              (item.activeRuns ?? []).map((run) => ({ ...run, repoFullName: item.repoFullName })),
+            )
+            .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt)),
+    [results, selectedRepoFilter, stale, isOnline],
+  );
   const hiddenCount = useMemo(
     () =>
       [...resultsByRepo.entries()]
@@ -781,6 +798,7 @@ export default function App() {
                 onShowFiles={openUpdateFiles}
                 onInstall={(artifact) => downloads.download(artifact, { install: true })}
               />
+              {activeSection !== 'releases' && <ActiveBuildsPanel builds={activeBuilds} />}
               <SummaryStrip stats={summaryStats} />
 
               {/* Error Notices */}

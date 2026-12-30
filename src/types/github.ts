@@ -66,6 +66,17 @@ export interface RateLimitInfo {
   resetAt: string | null;
 }
 
+/** A workflow run that is queued or in progress. */
+export interface ActiveRun {
+  id: number;
+  title: string;
+  workflow: string;
+  branch: string | null;
+  running: boolean;
+  startedAt: string;
+  url: string;
+}
+
 export interface RepoArtifactsResult {
   repoFullName: string;
   artifacts: ArtifactItem[];
@@ -74,6 +85,8 @@ export interface RepoArtifactsResult {
   hiddenCount?: number;
   /** Markdown descriptions by release tag. */
   releaseNotes?: Record<string, string>;
+  /** Only fetched with a GitHub account. */
+  activeRuns?: ActiveRun[];
   error?: string;
   statusCode?: number;
 }

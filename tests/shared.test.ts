@@ -116,4 +116,32 @@ describe('fetchRepoFiles', () => {
     expect(result.error).toBeUndefined();
     expect(result.artifacts).toHaveLength(1);
   });
+
+  it('lists unfinished runs, but only with an account', async () => {
+    const run = (id: number, status: string) => ({
+      id,
+      name: 'Build',
+      display_title: `Commit ${id}`,
+      head_branch: 'main',
+      status,
+      created_at: '2026-01-01T00:00:00Z',
+    });
+    const paths: string[] = [];
+    const withRuns: GitHubJsonFetcher = async (path) => {
+      paths.push(path);
+      if (!path.includes('/actions/runs')) return fetcher(path);
+      const workflow_runs = [run(3, 'queued'), run(2, 'in_progress'), run(1, 'completed')];
+      return { status: 200, headers: {}, data: { workflow_runs } };
+    };
+    const signedOut = await fetchRepoFiles('o', 'r', withRuns, false);
+    expect(signedOut.result.activeRuns).toEqual([]);
+    expect(paths.some((path) => path.includes('/actions/runs'))).toBe(false);
+
+    const { result } = await fetchRepoFiles('o', 'r', withRuns, true);
+    expect(result.activeRuns?.map((item) => [item.id, item.running])).toEqual([
+      [3, false],
+      [2, true],
+    ]);
+    expect(result.activeRuns?.[1].url).toBe('https://github.com/o/r/actions/runs/2');
+  });
 });
